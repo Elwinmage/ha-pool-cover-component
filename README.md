@@ -108,6 +108,13 @@ Each watched camera gets six entities:
 | `camera` *Analysed frame* | the frame the detector worked on, lit by the spotlight at night |
 | `camera` *Detection view* | the same frame with the classified pixels tinted |
 
+The first measurement is taken once Home Assistant has finished starting,
+not while the entry is being set up. Cameras are often still coming up at that
+point, and no frame is needed to create the entities — so a slow camera leaves
+the sensors reporting that they do not know yet, instead of failing the entry
+and sending it into retry. The colour tolerance stays editable throughout,
+since it is a setting rather than a reading.
+
 ## Setting it up from the card
 
 Add the **Pool Cover** card to a dashboard and pick the pool. It has four

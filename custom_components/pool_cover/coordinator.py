@@ -11,7 +11,12 @@ from typing import Any
 
 from homeassistant.components import camera
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import ATTR_ENTITY_ID, SERVICE_TURN_OFF, SERVICE_TURN_ON
+from homeassistant.const import (
+    ATTR_ENTITY_ID,
+    SERVICE_TURN_OFF,
+    SERVICE_TURN_ON,
+    STATE_UNAVAILABLE,
+)
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.sun import is_up
@@ -137,9 +142,24 @@ class PoolCoverCoordinator(DataUpdateCoordinator[CoverStatus]):
         return not is_up(self.hass)
 
     async def _snapshot(self) -> bytes:
-        """Return one frame from the configured camera."""
+        """Return one frame from the configured camera.
+
+        The camera is checked first: asking a missing or unavailable entity
+        for a picture raises deep inside the camera component, which is noisy
+        for something as ordinary as a camera that has not started yet.
+        """
+        state = self.hass.states.get(self.camera_entity_id)
+        if state is None:
+            raise HomeAssistantError(f"{self.camera_entity_id} does not exist yet")
+        if state.state == STATE_UNAVAILABLE:
+            raise HomeAssistantError(f"{self.camera_entity_id} is unavailable")
+
         image = await camera.async_get_image(self.hass, self.camera_entity_id)
         return image.content
+
+    async def async_first_refresh(self, _hass: HomeAssistant) -> None:
+        """Take the first measurement, once Home Assistant has started."""
+        await self.async_refresh()
 
     @property
     def light_entity_id(self) -> str | None:
@@ -190,7 +210,7 @@ class PoolCoverCoordinator(DataUpdateCoordinator[CoverStatus]):
 
         try:
             frame = await self.async_capture()
-        except HomeAssistantError as err:
+        except (HomeAssistantError, TimeoutError) as err:
             raise UpdateFailed(f"could not read {self.camera_entity_id}: {err}") from err
         self.last_frame = frame
 

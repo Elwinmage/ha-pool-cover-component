@@ -42,3 +42,47 @@ async def test_options_change_reloads_the_entry(hass, entry, snapshot):
     await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.LOADED
     assert entry.runtime_data.option("day_interval", 0) == 9
+
+
+async def test_setup_survives_a_camera_that_is_not_up_yet(hass, entry):
+    """A restart must not fail the entry because the camera lags behind.
+
+    Cameras are often still starting when Home Assistant loads its config
+    entries; no frame is needed to create the entities.
+    """
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert hass.states.get("binary_sensor.pool_cover_deployed") is not None
+    assert entry.runtime_data.last_frame is None
+    # The tolerance is a setting, so it stays usable with the camera down.
+    assert hass.states.get("number.pool_colour_tolerance").state != "unavailable"
+
+
+async def test_a_late_camera_is_picked_up_on_the_next_cycle(hass, entry, snapshot):
+    """Once the camera answers, the next measurement goes through."""
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    coordinator = entry.runtime_data
+
+    hass.states.async_remove("camera.pool")
+    await coordinator.async_refresh()
+    assert coordinator.last_update_success is False
+
+    hass.states.async_set("camera.pool", "idle")
+    await coordinator.async_refresh()
+    assert coordinator.last_update_success is True
+    assert coordinator.last_frame is not None
+
+
+async def test_an_unavailable_camera_is_named(hass, entry, snapshot, caplog):
+    """The reason is spelled out rather than raised from deep inside."""
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    hass.states.async_set("camera.pool", "unavailable")
+    await entry.runtime_data.async_refresh()
+
+    assert entry.runtime_data.last_update_success is False
+    assert "camera.pool is unavailable" in caplog.text

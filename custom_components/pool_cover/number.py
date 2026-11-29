@@ -41,6 +41,11 @@ class PoolCoverToleranceNumber(PoolCoverEntity, NumberEntity):
         super().__init__(coordinator, "tolerance")
 
     @property
+    def available(self) -> bool:
+        """Stay usable even when the camera is down: this is a setting."""
+        return True
+
+    @property
     def native_value(self) -> float:
         """Return the stored tolerance."""
         return self.coordinator.tolerance

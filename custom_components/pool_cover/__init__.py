@@ -9,6 +9,7 @@ from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.start import async_at_started
 
 from .const import DOMAIN
 from .coordinator import PoolCoverCoordinator
@@ -50,11 +51,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: PoolCoverConfigEntry) ->
     async_register_websocket_api(hass)
 
     coordinator = PoolCoverCoordinator(hass, entry)
-    await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(async_reload_entry))
+
+    # A camera is often not up yet when Home Assistant restarts, and no frame
+    # is needed to create the entities. Taking the first measurement once the
+    # startup is over keeps a slow camera from failing the setup; the entities
+    # simply report that they do not know yet.
+    entry.async_on_unload(async_at_started(hass, coordinator.async_first_refresh))
     return True
 
 

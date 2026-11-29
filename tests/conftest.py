@@ -59,8 +59,12 @@ def auto_enable_custom_integrations(enable_custom_integrations):
 
 
 @pytest.fixture(name="snapshot")
-def fixture_snapshot() -> Generator[AsyncMock]:
+def fixture_snapshot(hass) -> Generator[AsyncMock]:
     """Patch the camera so every capture returns a synthetic frame."""
+    # A real camera has a state; the coordinator checks it before asking for a
+    # picture, so the fixture has to look like one.
+    hass.states.async_set(CAMERA, "idle")
+    hass.states.async_set("camera.spare", "idle")
     image = AsyncMock()
     image.content = frame_bytes()
     with patch(
