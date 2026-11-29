@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>pool_cover - ROI picker</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; font: 14px/1.5 system-ui, sans-serif; background: #15181d; color: #e6e6e6; }
+  header { padding: 12px 16px; background: #1e232b; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  h1 { font-size: 15px; margin: 0 12px 0 0; font-weight: 600; }
+  label { display: inline-flex; gap: 6px; align-items: center; }
+  input[type=text], select { background: #0f1216; color: #e6e6e6; border: 1px solid #39414d; border-radius: 4px; padding: 4px 6px; }
+  button { background: #2f6fd0; color: #fff; border: 0; border-radius: 4px; padding: 6px 12px; cursor: pointer; }
+  button.ghost { background: #39414d; }
+  main { display: flex; gap: 16px; padding: 16px; align-items: flex-start; flex-wrap: wrap; }
+  #stage { position: relative; line-height: 0; border: 1px solid #39414d; cursor: crosshair; max-width: 100%; }
+  #stage img { max-width: 100%; display: block; }
+  #stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  aside { flex: 1 1 320px; min-width: 300px; }
+  textarea { width: 100%; height: 320px; background: #0f1216; color: #9ad; border: 1px solid #39414d; border-radius: 4px; font: 12px/1.4 ui-monospace, monospace; padding: 8px; }
+  ul { list-style: none; padding: 0; margin: 8px 0; }
+  li { display: flex; justify-content: space-between; gap: 8px; padding: 4px 8px; background: #1e232b; border-radius: 4px; margin-bottom: 4px; }
+  .hint { color: #8d97a5; }
+</style>
+</head>
+<body>
+<header>
+  <h1>pool_cover &middot; ROI picker</h1>
+  <input type="file" id="file" accept="image/*">
+  <label>name <input type="text" id="name" value="pool" size="10"></label>
+  <label>role
+    <select id="role"><option value="water">water</option><option value="roller">roller</option></select>
+  </label>
+  <button id="close">Close polygon</button>
+  <button id="undo" class="ghost">Undo point</button>
+  <button id="clear" class="ghost">Clear all</button>
+</header>
+<main>
+  <div id="stage"><img id="img" alt=""><canvas id="cv"></canvas></div>
+  <aside>
+    <p class="hint">Drop a snapshot above or pick a file, then click the corners of a
+      region and press <b>Close polygon</b>. Coordinates are exported relative to the
+      frame size, so they survive a resolution change of the stream.</p>
+    <ul id="list"></ul>
+    <textarea id="out" spellcheck="false"></textarea>
+    <p><button id="copy">Copy JSON</button> <span class="hint">save it as calibration/rois.json</span></p>
+  </aside>
+</main>
+<script>
+"use strict";
+const img = document.getElementById("img");
+const cv = document.getElementById("cv");
+const ctx = cv.getContext("2d");
+const rois = [];
+let points = [];
+
+function load(file) {
+  const reader = new FileReader();
+  reader.onload = () => { img.src = reader.result; };
+  reader.readAsDataURL(file);
+}
+
+document.getElementById("file").onchange = (e) => e.target.files[0] && load(e.target.files[0]);
+document.body.addEventListener("dragover", (e) => e.preventDefault());
+document.body.addEventListener("drop", (e) => {
+  e.preventDefault();
+  if (e.dataTransfer.files[0]) load(e.dataTransfer.files[0]);
+});
+
+img.onload = () => { cv.width = img.naturalWidth; cv.height = img.naturalHeight; draw(); };
+
+cv.onclick = (e) => {
+  const r = cv.getBoundingClientRect();
+  points.push([(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]);
+  draw();
+};
+
+function colourOf(role) { return role === "water" ? "#ff4040" : "#40a0ff"; }
+
+function polygon(pts, colour, label) {
+  if (!pts.length) return;
+  ctx.strokeStyle = colour;
+  ctx.fillStyle = colour + "33";
+  ctx.lineWidth = Math.max(2, cv.width / 500);
+  ctx.beginPath();
+  pts.forEach(([x, y], i) => {
+    const px = x * cv.width, py = y * cv.height;
+    i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+  });
+  if (pts.length > 2) { ctx.closePath(); ctx.fill(); }
+  ctx.stroke();
+  pts.forEach(([x, y]) => {
+    ctx.beginPath();
+    ctx.arc(x * cv.width, y * cv.height, ctx.lineWidth * 1.8, 0, 7);
+    ctx.fillStyle = colour;
+    ctx.fill();
+  });
+  if (label) {
+    ctx.fillStyle = colour;
+    ctx.font = `${Math.max(12, cv.width / 60)}px sans-serif`;
+    ctx.fillText(label, pts[0][0] * cv.width + 6, pts[0][1] * cv.height - 6);
+  }
+}
+
+function draw() {
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  rois.forEach((r) => polygon(r.polygon, colourOf(r.role), r.name));
+  polygon(points, "#ffd000", null);
+  render();
+}
+
+function render() {
+  const list = document.getElementById("list");
+  list.innerHTML = "";
+  rois.forEach((r, i) => {
+    const li = document.createElement("li");
+    li.innerHTML = `<span>${r.name} <span class="hint">(${r.role}, ${r.polygon.length} pts)</span></span>`;
+    const del = document.createElement("button");
+    del.className = "ghost";
+    del.textContent = "remove";
+    del.onclick = () => { rois.splice(i, 1); draw(); };
+    li.appendChild(del);
+    list.appendChild(li);
+  });
+  document.getElementById("out").value = JSON.stringify({
+    rois: rois.map((r) => ({
+      name: r.name,
+      role: r.role,
+      polygon: r.polygon.map(([x, y]) => [Number(x.toFixed(4)), Number(y.toFixed(4))]),
+    })),
+    metric_threshold: 0.0,
+    min_luma: 25.0,
+    max_luma: 240.0,
+    min_valid_ratio: 0.35,
+    max_disagreement: 0.5,
+  }, null, 2);
+}
+
+document.getElementById("close").onclick = () => {
+  if (points.length < 3) return;
+  rois.push({
+    name: document.getElementById("name").value.trim() || `roi${rois.length + 1}`,
+    role: document.getElementById("role").value,
+    polygon: points,
+  });
+  points = [];
+  draw();
+};
+document.getElementById("undo").onclick = () => { points.pop(); draw(); };
+document.getElementById("clear").onclick = () => { rois.length = 0; points = []; draw(); };
+document.getElementById("copy").onclick = () =>
+  navigator.clipboard.writeText(document.getElementById("out").value);
+render();
+</script>
+</body>
+</html>

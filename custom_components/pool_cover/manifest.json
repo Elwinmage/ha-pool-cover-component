@@ -1,0 +1,12 @@
+{
+  "domain": "pool_cover",
+  "name": "Pool Cover Detection",
+  "codeowners": ["@elwinmage"],
+  "config_flow": false,
+  "documentation": "https://github.com/elwinmage/ha-pool-cover-component",
+  "integration_type": "device",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/elwinmage/ha-pool-cover-component/issues",
+  "requirements": ["numpy", "Pillow"],
+  "version": "0.1.0"
+}
