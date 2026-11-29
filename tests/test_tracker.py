@@ -24,6 +24,12 @@ def fixture_tracker():
     return CoverStateTracker(confirmations=2)
 
 
+def deploy(tracker: CoverStateTracker) -> None:
+    """Drive the tracker into the deployed state."""
+    tracker.update(ok(0.9))
+    tracker.update(ok(0.9))
+
+
 def test_switch_needs_confirmations(tracker):
     """One high frame is not enough to flip the state."""
     assert tracker.update(ok(0.9)) is None
@@ -31,12 +37,13 @@ def test_switch_needs_confirmations(tracker):
     assert tracker.last_score == 0.9
 
 
-def test_dead_band_holds_state(tracker):
-    """Scores between the thresholds keep the current state."""
-    tracker.update(ok(0.9))
-    tracker.update(ok(0.9))
+def test_dead_band_holds_then_gives_up(tracker):
+    """The dead band keeps the state for a while, then admits ignorance."""
+    deploy(tracker)
     assert tracker.update(ok(0.5)) is True
     assert tracker.update(ok(0.5)) is True
+    assert tracker.update(ok(0.5)) is None
+    assert "dead band" in tracker.last_reason
 
 
 def test_streak_resets_on_contradiction(tracker):
@@ -48,33 +55,37 @@ def test_streak_resets_on_contradiction(tracker):
 
 def test_confirmed_state_is_not_reconfirmed(tracker):
     """Repeating the current state does not build up a streak."""
-    tracker.update(ok(0.9))
-    tracker.update(ok(0.9))
+    deploy(tracker)
     assert tracker.update(ok(0.95)) is True
     assert tracker.as_dict()["pending"] is None
 
 
 def test_unknown_after_repeated_failures(tracker):
     """The state is dropped once the camera stops being readable."""
-    tracker.update(ok(0.9))
-    tracker.update(ok(0.9))
+    deploy(tracker)
     assert tracker.update(bad()) is True
     assert tracker.update(bad()) is True
     assert tracker.update(bad()) is None
-    assert tracker.as_dict()["failed_frames"] == 3
+    assert tracker.as_dict()["undecided_frames"] == 3
 
 
-def test_failure_streak_resets_on_good_frame(tracker):
-    """A usable frame clears the failure counter."""
+def test_undecided_streak_resets_on_good_frame(tracker):
+    """A decisive frame clears the undecided counter."""
     tracker.update(bad())
     tracker.update(ok(0.9))
-    assert tracker.as_dict()["failed_frames"] == 0
+    assert tracker.as_dict()["undecided_frames"] == 0
+
+
+def test_switch_back(tracker):
+    """The state can travel in both directions."""
+    deploy(tracker)
+    tracker.update(ok(0.05))
+    assert tracker.update(ok(0.05)) is False
 
 
 def test_reset(tracker):
     """Reset forgets everything."""
-    tracker.update(ok(0.9))
-    tracker.update(ok(0.9))
+    deploy(tracker)
     tracker.reset()
     assert tracker.state is None
     assert tracker.as_dict()["score"] is None

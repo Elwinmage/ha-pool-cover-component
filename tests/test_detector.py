@@ -2,99 +2,120 @@
 
 from __future__ import annotations
 
+from io import BytesIO
+
 import numpy as np
 import pytest
+from PIL import Image
 
 from custom_components.pool_cover.detector import (
+    ColourModel,
     Detection,
     DetectorConfig,
     DetectorError,
     Roi,
     analyse,
     annotate,
-    chromaticity_metric,
+    chromaticity,
     decode,
 )
 
-WATER = (60, 80, 78)  # teal, green dominant
+WATER = (60, 80, 78)  # teal pool water
 COVER = (50, 52, 70)  # blue bubble cover
-DECK = (82, 75, 65)  # warm wood
+SHUTTER = (200, 205, 210)  # white slatted shutter
+DECK = (82, 75, 65)  # warm wood, matching neither reference
 DARK = (5, 5, 5)  # unlit
 
 POOL = Roi("pool", "water", ((0.0, 0.0), (0.5, 0.0), (0.5, 1.0), (0.0, 1.0)))
-ROLLER = Roi("roller", "roller", ((0.6, 0.0), (0.9, 0.0), (0.9, 1.0), (0.6, 1.0)))
+SAMPLE = Roi("roller", "cover_sample", ((0.6, 0.0), (0.9, 0.0), (0.9, 1.0), (0.6, 1.0)))
 
 
-def frame(pool_colour, roller_colour, size=(120, 200)):
-    """Build a synthetic frame with the two regions painted as requested."""
+def chroma_of(colour) -> tuple[float, float]:
+    """Return the (r, g) chromaticity of a single RGB colour."""
+    values = chromaticity(np.array([colour], dtype=np.float32))[0]
+    return float(values[0]), float(values[1])
+
+
+def model_for(cover=COVER, reject=0.06) -> ColourModel:
+    """Build a model telling water apart from the given cover colour."""
+    return ColourModel(water=chroma_of(WATER), cover=chroma_of(cover), reject_distance=reject)
+
+
+def frame(pool_colour, size=(120, 200)):
+    """Build a synthetic frame with the pool half painted as requested."""
     img = np.zeros((size[0], size[1], 3), dtype=np.uint8)
     img[:, :] = DECK
     img[:, : size[1] // 2] = pool_colour
-    img[:, int(0.6 * size[1]) : int(0.9 * size[1])] = roller_colour
+    img[:, int(0.6 * size[1]) : int(0.9 * size[1])] = COVER
     return img
 
 
 @pytest.fixture(name="config")
 def fixture_config():
-    """Return a two region configuration using the default thresholds."""
-    return DetectorConfig(rois=(POOL, ROLLER))
+    """Return a configuration with one voting region and one sample region."""
+    return DetectorConfig(rois=(POOL, SAMPLE), model=model_for())
 
 
-def test_metric_sign_separates_water_from_cover():
-    """Water is green dominant (negative) and the cover blue (positive)."""
-    values = chromaticity_metric(np.array([WATER, COVER, DECK], dtype=np.float32))
-    assert values[0] < 0 < values[1]
-    assert values[2] < 0
-
-
-def test_metric_tolerates_black_pixels():
-    """A pixel with no energy must not produce a NaN."""
-    assert chromaticity_metric(np.zeros((1, 3), dtype=np.float32))[0] == 0.0
+def test_chromaticity_tolerates_black_pixels():
+    """A pixel with no energy falls back to neutral grey instead of a NaN."""
+    assert chromaticity(np.zeros((1, 3), dtype=np.float32))[0] == pytest.approx([1 / 3, 1 / 3])
 
 
 def test_cover_stored(config):
-    """Water in the pool and cover on the roller means stored."""
-    result = analyse(frame(WATER, COVER), config)
+    """Bare water in the pool region means the cover is stored."""
+    result = analyse(frame(WATER), config)
     assert result.deployed is False
-    assert result.score < 0.2
+    assert result.score < 0.05
     assert result.reason == "ok"
 
 
 def test_cover_deployed(config):
-    """Cover over the pool and a bare roller means deployed."""
-    result = analyse(frame(COVER, DECK), config)
+    """Cover colour over the pool region means the cover is deployed."""
+    result = analyse(frame(COVER), config)
     assert result.deployed is True
-    assert result.score > 0.8
+    assert result.score > 0.95
 
 
-def test_regions_disagreeing_give_unknown(config):
-    """Cover seen in both regions at once cannot be trusted."""
-    result = analyse(frame(COVER, COVER), config)
-    assert result.deployed is None
-    assert "disagree" in result.reason
+def test_sample_region_does_not_vote(config):
+    """Only water regions are analysed; the sample region is calibration data."""
+    result = analyse(frame(WATER), config)
+    assert [region.name for region in result.regions] == ["pool"]
+
+
+def test_white_shutter_generalises():
+    """The same machinery separates a white shutter from the same water."""
+    config = DetectorConfig(rois=(POOL,), model=model_for(cover=SHUTTER, reject=0.08))
+    assert analyse(frame(SHUTTER), config).deployed is True
+    assert analyse(frame(WATER), config).deployed is False
 
 
 def test_dark_frame_is_rejected(config):
-    """A frame below the luminance floor yields no usable pixel."""
-    result = analyse(frame(DARK, DARK), config)
+    """A frame below the luminance floor leaves no usable pixel."""
+    result = analyse(frame(DARK), config)
     assert result.deployed is None
     assert "unusable" in result.reason
+    assert result.regions[0].rejected_ratio == 1.0
+    assert result.regions[0].valid_ratio == 0.0
 
 
-def test_water_only_configuration():
-    """The roller region is optional."""
-    config = DetectorConfig(rois=(POOL,))
-    assert analyse(frame(COVER, DECK), config).deployed is True
-    assert analyse(frame(WATER, DECK), config).reason == "water region only"
+def test_unmatched_colour_is_rejected(config):
+    """A pool full of something matching neither reference decides nothing."""
+    result = analyse(frame(DECK), config)
+    assert result.deployed is None
+    assert result.regions[0].rejected_ratio == 1.0
+    assert result.regions[0].cover_ratio == 0.0
 
 
-def test_roi_accepts_bytes_and_pil():
+def test_tiny_region_is_reported():
+    """A region too small to hold statistics is refused, not trusted."""
+    tiny = Roi("tiny", "water", ((0.0, 0.0), (0.01, 0.0), (0.01, 0.01)))
+    config = DetectorConfig(rois=(tiny,), model=model_for())
+    assert analyse(frame(WATER), config).deployed is None
+
+
+def test_decode_accepts_bytes_and_pil():
     """Any frame representation decodes to the same array."""
-    from io import BytesIO
-
-    from PIL import Image
-
-    img = Image.fromarray(frame(WATER, COVER))
+    img = Image.fromarray(frame(WATER))
     buf = BytesIO()
     img.save(buf, format="PNG")
     assert np.array_equal(decode(buf.getvalue()), decode(img))
@@ -121,55 +142,65 @@ def test_invalid_roi(kwargs):
         Roi(**{**base, **kwargs})
 
 
+def test_invalid_model():
+    """A model needs a positive radius and two distinguishable references."""
+    with pytest.raises(DetectorError):
+        ColourModel(water=(0.3, 0.3), cover=(0.2, 0.3), reject_distance=0.0)
+    with pytest.raises(DetectorError):
+        ColourModel(water=(0.3, 0.3), cover=(0.3, 0.3))
+
+
 def test_invalid_configuration():
-    """A configuration without a water region or with a broken band is refused."""
+    """A configuration needs a water region and a sane luminance band."""
     with pytest.raises(DetectorError):
-        DetectorConfig(rois=())
+        DetectorConfig(rois=(SAMPLE,), model=model_for())
     with pytest.raises(DetectorError):
-        DetectorConfig(rois=(ROLLER,))
+        DetectorConfig(rois=(POOL,), model=model_for(), min_luma=250.0, max_luma=10.0)
+
+
+def test_model_learned_from_samples():
+    """Centroids are medians, and the radius never exceeds the separation."""
+    water = np.tile(np.array(chroma_of(WATER)), (100, 1))
+    cover = np.tile(np.array(chroma_of(COVER)), (100, 1))
+    water[0] = (0.9, 0.05)  # a stray pixel must not drag the centroid
+    model = ColourModel.from_samples(water, cover)
+    assert model.water == pytest.approx(chroma_of(WATER), abs=1e-6)
+    assert model.cover == pytest.approx(chroma_of(COVER), abs=1e-6)
+    assert 0.0 < model.reject_distance <= model.separation
+
+
+def test_model_needs_both_samples():
+    """Learning requires samples of both surfaces."""
     with pytest.raises(DetectorError):
-        DetectorConfig(rois=(POOL,), min_luma=250.0, max_luma=10.0)
+        ColourModel.from_samples(np.zeros((0, 2)), np.ones((3, 2)))
 
 
 def test_serialisation_roundtrip(config):
     """A configuration survives a trip through JSON."""
-    restored = DetectorConfig.from_dict(config.as_dict())
-    assert restored == config
-    assert config.of_role("roller") == (ROLLER,)
+    assert DetectorConfig.from_dict(config.as_dict()) == config
+    assert config.of_role("cover_sample") == (SAMPLE,)
 
 
 def test_result_dicts(config):
     """Results expose JSON friendly dictionaries."""
-    result = analyse(frame(WATER, COVER), config)
-    payload = result.as_dict()
+    payload = analyse(frame(WATER), config).as_dict()
     assert payload["deployed"] is False
-    assert {r["name"] for r in payload["regions"]} == {"pool", "roller"}
     assert payload["regions"][0]["valid_ratio"] == 1.0
-
-
-def test_tiny_region_is_reported():
-    """A polygon too small to hold statistics is refused, not trusted."""
-    tiny = Roi("tiny", "water", ((0.0, 0.0), (0.001, 0.0), (0.001, 0.001)))
-    config = DetectorConfig(rois=(tiny,))
-    result = analyse(frame(WATER, COVER), config)
-    assert result.deployed is None
-
-
-def test_annotate_returns_an_image(config):
-    """The debug overlay keeps the frame size and accepts a detection."""
-    img = frame(WATER, COVER)
-    detection = analyse(img, config)
-    for annotated in (annotate(img, config), annotate(img, config, detection)):
-        assert annotated.size == (img.shape[1], img.shape[0])
-
-
-def test_annotate_skips_empty_regions(config):
-    """An out of frame region must not break the overlay."""
-    tiny = Roi("tiny", "roller", ((0.0, 0.0), (0.001, 0.0), (0.001, 0.001)))
-    cfg = DetectorConfig(rois=(*config.rois, tiny))
-    assert annotate(frame(WATER, COVER), cfg) is not None
 
 
 def test_detection_defaults():
     """A detection can be built without regions."""
     assert Detection(0.5, None, "x").as_dict()["regions"] == []
+
+
+def test_annotate_returns_an_image(config):
+    """The debug overlay keeps the frame size and accepts a detection."""
+    img = frame(WATER)
+    detection = analyse(img, config)
+    for annotated in (annotate(img, config), annotate(img, config, detection)):
+        assert annotated.size == (img.shape[1], img.shape[0])
+
+
+def test_annotate_handles_an_unlit_region(config):
+    """A region with no usable pixel must not break the overlay."""
+    assert annotate(frame(DARK), config, analyse(frame(DARK), config)) is not None

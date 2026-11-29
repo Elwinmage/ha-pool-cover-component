@@ -40,10 +40,15 @@ thresholds.
 ## Deriving the thresholds
 
 ```bash
-python3 tools/calibrate.py calibration/rois.json calibration/samples/
+python3 tools/calibrate.py calibration/detector.json calibration/samples/
 ```
 
-It prints, per moment and for the whole set, the distribution of the
-chromaticity metric over the known water, cover and deck surfaces, the
-threshold that best separates them, and a per-image verdict against the current
-`rois.json`.
+It learns the two reference colours — water from the `off` images, cover from
+the `on` images — prints their centroids and spread, and replays every labelled
+image against the learned model. Add `--write` to store the result in
+`detector.json`.
+
+Until an `on` image exists, the cover reference is bootstrapped from a
+`cover_sample` region placed over the stored cover. That is enough to get
+started, but a cover seen rolled up is not lit like a cover lying flat on the
+water, so replace it as soon as you have the real thing.

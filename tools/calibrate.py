@@ -1,15 +1,22 @@
 #!/usr/bin/env python3
-"""Derive the detector thresholds from a set of labelled snapshots.
+"""Learn the two reference colours of the detector from labelled snapshots.
 
 Images must be named ``<state>_<moment>_<whatever>.jpg`` where ``state`` is
-``on`` (cover rolled out over the pool) or ``off`` (cover stored on the
-roller), and ``moment`` is ``day`` or ``night``.  Example::
+``on`` (cover rolled out over the pool) or ``off`` (cover stored away), and
+``moment`` is ``day`` or ``night``.  Example::
 
     on_day_01.jpg  off_day_01.jpg  on_night_01.jpg  off_night_01.jpg
 
+Water samples are taken from the ``water`` regions of the ``off`` images, cover
+samples from the ``water`` regions of the ``on`` images.  As long as no ``on``
+image exists, any ``cover_sample`` region of the ``off`` images is used instead
+to bootstrap the model -- useful to get started, but a cover seen rolled up is
+not lit like a cover lying flat, so replace it as soon as you can.
+
 Usage::
 
-    python3 tools/calibrate.py calibration/rois.json calibration/samples/
+    python3 tools/calibrate.py calibration/detector.json calibration/samples/
+    python3 tools/calibrate.py calibration/detector.json calibration/samples/ --write
 """
 
 from __future__ import annotations
@@ -23,12 +30,14 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from custom_components.pool_cover.const import ROLE_ROLLER, ROLE_WATER
+from custom_components.pool_cover.const import ROLE_COVER_SAMPLE, ROLE_WATER
 from custom_components.pool_cover.detector import (
+    ColourModel,
     DetectorConfig,
     analyse,
-    chromaticity_metric,
+    chromaticity,
     decode,
+    usable_pixels,
 )
 
 SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
@@ -42,46 +51,29 @@ def label_of(path: Path) -> tuple[str, str] | None:
     return parts[0], parts[1]
 
 
-def surface_pixels(path: Path, config: DetectorConfig, state: str) -> dict[str, np.ndarray]:
-    """Return the metric values of the known cover and water surfaces.
-
-    The labelling is what makes this possible: when the cover is rolled out the
-    water region shows cover, and the roller region shows bare deck; when it is
-    stored the opposite holds.
-    """
+def samples_of(path: Path, config: DetectorConfig, state: str) -> dict[str, list[np.ndarray]]:
+    """Return the labelled chromaticity samples carried by one image."""
     rgb = decode(path.read_bytes())
-    height, width = rgb.shape[:2]
     out: dict[str, list[np.ndarray]] = defaultdict(list)
-
     for roi in config.rois:
-        pixels = rgb[roi.mask(width, height)]
-        luma = pixels.mean(axis=1)
-        usable = (luma >= config.min_luma) & (luma <= config.max_luma)
-        if not usable.any():
+        valid, _ = usable_pixels(rgb, roi, config)
+        if len(valid) == 0:
             continue
-        metric = chromaticity_metric(pixels[usable])
+        chroma = chromaticity(valid)
         if roi.role == ROLE_WATER:
-            out["cover" if state == "on" else "water"].append(metric)
-        elif roi.role == ROLE_ROLLER:
-            out["cover" if state == "off" else "deck"].append(metric)
-
-    return {key: np.concatenate(values) for key, values in out.items()}
-
-
-def best_threshold(cover: np.ndarray, water: np.ndarray) -> tuple[float, float]:
-    """Return the threshold maximising balanced accuracy, and that accuracy."""
-    candidates = np.linspace(-0.40, 0.40, 161)
-    scores = [((cover > t).mean() + (water <= t).mean()) / 2.0 for t in candidates]
-    index = int(np.argmax(scores))
-    return float(candidates[index]), float(scores[index])
+            out["cover" if state == "on" else "water"].append(chroma)
+        elif roi.role == ROLE_COVER_SAMPLE:
+            out["bootstrap"].append(chroma)
+    return out
 
 
 def describe(name: str, values: np.ndarray) -> None:
-    """Print the distribution of a labelled pixel population."""
-    q = np.percentile(values, [5, 25, 50, 75, 95])
+    """Print the centroid and the spread of a labelled sample population."""
+    centre = np.median(values, axis=0)
+    spread = np.linalg.norm(values - centre, axis=1)
     print(
-        f"  {name:<6} n={len(values):8d}  p5={q[0]:+.3f} p25={q[1]:+.3f} "
-        f"median={q[2]:+.3f} p75={q[3]:+.3f} p95={q[4]:+.3f}"
+        f"  {name:<10} n={len(values):8d}  centroid=({centre[0]:.4f}, {centre[1]:.4f})  "
+        f"spread p50={np.percentile(spread, 50):.4f} p97.5={np.percentile(spread, 97.5):.4f}"
     )
 
 
@@ -91,24 +83,22 @@ def main(argv: list[str]) -> int:
         print(__doc__)
         return 2
 
-    config = DetectorConfig.from_dict(json.loads(Path(argv[1]).read_text()))
+    config_path = Path(argv[1])
+    config = DetectorConfig.from_dict(json.loads(config_path.read_text()))
     images = sorted(p for p in Path(argv[2]).iterdir() if p.suffix.lower() in SUFFIXES)
     if not images:
         print(f"no image found in {argv[2]}")
         return 1
 
-    populations: dict[str, dict[str, list[np.ndarray]]] = defaultdict(lambda: defaultdict(list))
+    pools: dict[str, list[np.ndarray]] = defaultdict(list)
     unlabelled: list[Path] = []
-
     for path in images:
         label = label_of(path)
         if label is None:
             unlabelled.append(path)
             continue
-        state, moment = label
-        for key, values in surface_pixels(path, config, state).items():
-            populations[moment][key].append(values)
-            populations["all"][key].append(values)
+        for key, values in samples_of(path, config, label[0]).items():
+            pools[key].extend(values)
 
     if unlabelled:
         print("ignored, name does not follow <state>_<moment>_*:")
@@ -116,31 +106,53 @@ def main(argv: list[str]) -> int:
             print(f"  {path.name}")
         print()
 
-    for moment in ("day", "night", "all"):
-        groups = populations.get(moment)
-        if not groups or "cover" not in groups or "water" not in groups:
-            continue
-        merged = {k: np.concatenate(v) for k, v in groups.items()}
-        print(f"[{moment}] chromaticity metric r - 2g + b")
-        for key in ("water", "cover", "deck"):
-            if key in merged:
-                describe(key, merged[key])
-        threshold, accuracy = best_threshold(merged["cover"], merged["water"])
-        print(f"  -> metric_threshold = {threshold:+.3f}  (pixel accuracy {accuracy:.1%})\n")
+    merged = {key: np.concatenate(values) for key, values in pools.items()}
+    if "water" not in merged:
+        print("no 'off' image: cannot learn what bare water looks like")
+        return 1
 
-    print("per image, using the current configuration:")
+    cover_key = "cover" if "cover" in merged else "bootstrap"
+    if cover_key not in merged:
+        print("no 'on' image and no cover_sample region: cannot learn the cover colour")
+        return 1
+    if cover_key == "bootstrap":
+        print("warning: no 'on' image, learning the cover from the cover_sample region\n")
+
+    print("learned samples in the (r, g) chromaticity plane")
+    describe("water", merged["water"])
+    describe(cover_key, merged[cover_key])
+
+    model = ColourModel.from_samples(merged["water"], merged[cover_key])
+    print(f"\n  separation = {model.separation:.4f}")
+    print(f"  reject_distance = {model.reject_distance:.4f}")
+    if model.separation < 2 * model.reject_distance:
+        print("  warning: the two references are close compared to their own spread")
+
+    tuned = DetectorConfig.from_dict({**config.as_dict(), "model": model.as_dict()})
+    print("\nper image, using the learned model:")
+    failures = 0
     for path in images:
         label = label_of(path)
-        detection = analyse(path.read_bytes(), config)
+        detection = analyse(path.read_bytes(), tuned)
         expected = {"on": True, "off": False}.get(label[0]) if label else None
-        verdict = (
-            "    " if expected is None else (" ok " if detection.deployed is expected else "FAIL")
-        )
+        if expected is None:
+            verdict = "    "
+        elif detection.deployed is expected:
+            verdict = " ok "
+        else:
+            verdict = "FAIL"
+            failures += 1
         print(
-            f"  {verdict} {path.name:<28} score={detection.score:.3f} "
+            f"  {verdict} {path.name:<28} score={detection.score:.4f} "
             f"deployed={detection.deployed}  {detection.reason}"
         )
-    return 0
+
+    if "--write" in argv:
+        config_path.write_text(json.dumps(tuned.as_dict(), indent=2) + "\n")
+        print(f"\nmodel written to {config_path}")
+    else:
+        print("\nre-run with --write to store this model in the configuration")
+    return 1 if failures else 0
 
 
 if __name__ == "__main__":

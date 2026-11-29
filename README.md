@@ -1,82 +1,161 @@
 # Pool Cover Detection
 
-Tell Home Assistant whether the blue bubble cover is **rolled out over the
-pool** or **stored on the roller**, using nothing but a snapshot from a camera
-that already watches the pool.
+Tell Home Assistant whether the pool cover is **rolled out over the water** or
+**stored away**, using nothing but a snapshot from a camera that already
+watches the pool.
 
-No extra hardware, no contact sensor on the roller: the decision is made on the
-colour of the water surface.
+No extra hardware, no contact sensor: the decision is made on the colour of the
+water surface.
 
 ## How it works
 
-The detector works on normalised chromaticity, so it does not care about the
-global exposure of the camera. For every pixel `r, g, b = R, G, B / (R+G+B)`,
-and the discriminating metric is:
+Every pixel of the pool surface is classified against two reference colours
+learned during calibration — the bare water, and the cover — expressed as
+centroids in the normalised chromaticity plane:
 
 ```
-m = r - 2g + b
+r, g = R, G / (R + G + B)
 ```
 
-Negative for green dominant surfaces (the pool water), positive for blue
-dominant ones (the cover). Measured on a night snapshot of the real pool:
+Normalising by the total energy makes the comparison insensitive to the global
+exposure of the camera. That is what lets a single pair of references serve
+both daylight and a spotlit night frame: on the reference pool, centroids
+learned from a *daylight* frame classify a *night* frame with no false positive
+at all.
 
-| surface | p5 | median | p95 |
-|---|---|---|---|
-| water | −0.127 | **−0.079** | −0.003 |
-| cover | −0.038 | **+0.079** | +0.217 |
+Learning the references rather than hard-coding a formula is also what makes
+the detector usable beyond one pool. Measured on the reference installation:
 
-The two populations sit on either side of zero, which is why the test is *green
-versus blue* rather than *blue versus not blue*: the water of an outdoor pool is
-teal, and plain "is it blue" confuses it with the cover as soon as the sky is
-reflected in it.
+| pair | distance in the (r, g) plane |
+|---|---|
+| water ↔ blue bubble cover | 0.063 (day), 0.057 (night) |
+| water ↔ pure white | 0.121 (day), 0.061 (night) |
 
-Two regions of interest are evaluated, and they carry **opposite** signals:
+A white slatted shutter sits twice as far from that water as the blue cover
+does, so it separates at least as well. Nothing in the code assumes a
+particular cover colour.
 
-- `water` — the pool surface: mostly cover pixels when the cover is rolled out;
-- `roller` — the storage roller: mostly cover pixels when the cover is stored,
-  mostly bare deck otherwise.
+A pixel further than `reject_distance` from *both* centroids belongs to neither
+surface: floating leaves, foam, the reflection of a bright sky. Those are
+counted out of the vote, and a region where too many of them pile up is
+declared unusable rather than decided on the remainder. Pixels that are burnt
+out — the specular reflection of the spotlight on the water — or unlit are
+dropped before that.
 
-Because they disagree by construction, a contradiction between the two means
-something unexpected is in the frame (rain, frost, an object on the deck) and
-the state is reported as unknown instead of guessed.
+### Only the water votes
 
-Pixels that are burnt out (specular reflection of the spotlight on the water) or
-unlit are dropped before the vote, and a region with too few usable pixels left
-invalidates the whole frame.
+An earlier version cross-checked the water against a second region on the
+storage roller, which carries the opposite signal. That was dropped: the roller
+is on wheels. A region that can move out of frame is not a reference.
 
-On top of the per-frame detection, `tracker.py` applies a two-threshold
-hysteresis plus a confirmation count, so a bird or a wave cannot flip the state.
+The dead band of the hysteresis is therefore the main safeguard left. Staying
+in it is not a reason to keep answering from an old measurement forever: after
+a few undecidable frames in a row, `tracker.py` reports unknown rather than
+guessing.
+
+A `cover_sample` region may still be placed over the stored cover, but it never
+votes — it only feeds the calibration, and only until a snapshot of the cover
+rolled out over the water is available.
+
+### Calibrating by clicking
+
+The integration is meant to be calibrated from a Lovelace card rather than
+from a JSON file, so the engine already exposes what such a card needs.
+
+`learn_from_click(frame, point, config)` learns a reference from a single
+click on the cover, and the click carries its own label: landing inside a
+water region means the cover is lying on the water, landing outside means it
+is stored away. In that second case both references are learned at once — the
+water one from the whole region, tens of thousands of pixels, rather than from
+a disc. No "which state is this?" question to answer, so no wrong answer.
+
+A click is not a colour. The disc sampled around it is reduced to a median,
+then one trimming pass drops the pixels furthest from that median, so a click
+near an edge cannot let a sliver of background define a reference or inflate
+the rejection radius derived from it.
+
+The learned model is then replayed on the very frame it came from — the one
+frame whose answer is known. A model that cannot classify its own calibration
+image comes back with `acceptable = False` and the reason, instead of being
+stored and failing quietly three days later.
+
+`explain(frame, point, config)` is the same pipette used as a probe: sampled
+chromaticity, distance to each reference, resulting verdict. That is what
+makes a misbehaving sensor diagnosable, rather than a matter of guessing at
+thresholds.
+
+`config.model` is `None` until the first successful click, and `analyse` then
+answers `not calibrated` rather than inventing a state.
+
+The file based workflow below remains, for development and for replaying a
+set of archived snapshots.
 
 ## Status
 
 This repository currently ships the **detection engine and the calibration
 tools**. The Home Assistant layer — config flow, coordinator, spotlight
 sequencing, `binary_sensor` / `sensor` / debug `camera` entities — is next, once
-the thresholds are confirmed against a full set of labelled snapshots.
+the references are confirmed against a full set of labelled snapshots.
 
 The integration is therefore **not loadable yet**; do not copy it into
 `config/custom_components` for now.
 
 ## Calibration workflow
 
-1. Capture at least four labelled snapshots, see
+1. Capture labelled snapshots, see
    [`calibration/README.md`](calibration/README.md).
-2. Open `tools/roi_picker.html` in a browser, drop one snapshot on it, click the
-   corners of the pool surface and of the roller, and save the exported JSON as
-   `calibration/rois.json`. Coordinates are relative to the frame, so the file
-   survives a resolution change of the stream.
-3. Derive the thresholds:
+2. Open `tools/roi_picker.html` in a browser, drop one snapshot on it, and
+   click the corners of the pool surface. Keep the region well inside the
+   water, away from the coping and from the band where the sky reflects.
+   Save the exported JSON as `calibration/detector.json`.
+3. Learn the reference colours and check them against every labelled image:
    ```bash
-   python3 tools/calibrate.py calibration/rois.json calibration/samples/
+   python3 tools/calibrate.py calibration/detector.json calibration/samples/
+   python3 tools/calibrate.py calibration/detector.json calibration/samples/ --write
    ```
-4. Check one frame visually, the overlay tints cover pixels magenta and water
-   pixels green:
+4. Check one frame visually. The overlay tints cover pixels magenta, water
+   pixels green and rejected ones orange:
    ```bash
-   python3 tools/preview.py calibration/rois.json some_snapshot.jpg
+   python3 tools/preview.py calibration/detector.json some_snapshot.jpg
    ```
 
-## Tests
+## Development
+
+Hooks bring their own dependencies, so a plain `git commit` works on a fresh
+checkout with nothing installed by hand:
 
 ```bash
-python3 -m pytest tests --cov=custom_components/pool_cover
+pip install pre-commit && pre-commit install
 ```
+
+The hooks run ruff (check and format) and the full test suite. Coverage is
+configured in `pyproject.toml` and the run **fails below 100 %**; the reports
+land in `reports/` (`coverage.xml` and `htmlcov/`), which is git-ignored.
+
+```bash
+pytest                       # tests plus coverage
+pre-commit run --all-files   # everything the CI runs
+```
+
+Hook revisions are not pinned by hand: a weekly `pre-commit autoupdate`
+workflow opens a pull request with the bumps, and dependabot does the same for
+the GitHub actions and the pip requirements.
+
+### Workflows
+
+| workflow | what it does |
+|---|---|
+| `tests.yaml` | pytest on Python 3.13 and 3.14, coverage uploaded as an artifact |
+| `lint.yaml` | every pre-commit hook, on the whole tree |
+| `hassfest.yaml` | Home Assistant manifest validation |
+| `hacs.yaml` | HACS validation |
+| `release.yaml` | on a published release: stamps the tag into the manifest and attaches `pool_cover.zip` |
+| `pre-commit-autoupdate.yaml` | weekly hook bump, as a pull request |
+
+Releasing is publishing a GitHub release tagged `vX.Y.Z`: the workflow writes
+that version into `manifest.json` and builds the bundle HACS downloads.
+
+### Icons
+
+The brand artwork lives in [`brands/`](brands/README.md) and has to be
+submitted to home-assistant/brands separately.

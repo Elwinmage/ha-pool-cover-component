@@ -3,8 +3,13 @@
 A single frame is never authoritative: a bird, a wave or a passing cloud can
 push one measurement across the line.  The tracker turns the stream of raw
 detections into a stable state using a two threshold hysteresis plus a
-confirmation count, and keeps the last known state while the detector reports
-unusable frames.
+confirmation count.
+
+Since the cover is the only thing voting now -- the roller is on wheels and
+cannot be trusted as a counter-check -- the dead band between the two
+thresholds is the main safeguard left.  Staying in it is not a reason to keep
+answering from an old measurement forever: after a few undecidable frames in a
+row the tracker admits it does not know.
 """
 
 from __future__ import annotations
@@ -16,6 +21,7 @@ from .const import (
     DEFAULT_CONFIRMATIONS,
     DEFAULT_SCORE_HIGH,
     DEFAULT_SCORE_LOW,
+    DEFAULT_UNKNOWN_AFTER,
 )
 from .detector import Detection
 
@@ -27,15 +33,14 @@ class CoverStateTracker:
     score_high: float = DEFAULT_SCORE_HIGH
     score_low: float = DEFAULT_SCORE_LOW
     confirmations: int = DEFAULT_CONFIRMATIONS
-    unknown_after: int = 3
-    """Consecutive unusable frames before the state is dropped to unknown."""
+    unknown_after: int = DEFAULT_UNKNOWN_AFTER
 
     state: bool | None = None
     last_score: float | None = None
     last_reason: str = "no measurement yet"
     _pending: bool | None = None
     _streak: int = 0
-    _failures: int = 0
+    _undecided: int = 0
 
     def update(self, detection: Detection) -> bool | None:
         """Feed one detection and return the current stable state."""
@@ -43,25 +48,17 @@ class CoverStateTracker:
         self.last_reason = detection.reason
 
         if detection.deployed is None:
-            self._failures += 1
-            self._pending = None
-            self._streak = 0
-            if self._failures >= self.unknown_after:
-                self.state = None
-            return self.state
-
-        self._failures = 0
+            return self._undecidable()
 
         if detection.score >= self.score_high:
-            candidate: bool | None = True
+            candidate = True
         elif detection.score <= self.score_low:
             candidate = False
         else:
-            # Inside the dead band: hold the current state, drop any streak.
-            self._pending = None
-            self._streak = 0
-            return self.state
+            self.last_reason = f"score {detection.score:.2f} inside the dead band"
+            return self._undecidable()
 
+        self._undecided = 0
         if candidate == self.state:
             self._pending = None
             self._streak = 0
@@ -79,6 +76,15 @@ class CoverStateTracker:
             self._streak = 0
         return self.state
 
+    def _undecidable(self) -> bool | None:
+        """Account for a frame that decided nothing, and age out the state."""
+        self._undecided += 1
+        self._pending = None
+        self._streak = 0
+        if self._undecided >= self.unknown_after:
+            self.state = None
+        return self.state
+
     def reset(self) -> None:
         """Forget everything, as after a configuration change."""
         self.state = None
@@ -86,7 +92,7 @@ class CoverStateTracker:
         self.last_reason = "no measurement yet"
         self._pending = None
         self._streak = 0
-        self._failures = 0
+        self._undecided = 0
 
     def as_dict(self) -> dict[str, Any]:
         """Return the diagnostic attributes exposed by the entities."""
@@ -96,5 +102,5 @@ class CoverStateTracker:
             "reason": self.last_reason,
             "pending": self._pending,
             "pending_streak": self._streak,
-            "failed_frames": self._failures,
+            "undecided_frames": self._undecided,
         }

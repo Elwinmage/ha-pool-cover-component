@@ -1,0 +1,22 @@
+name: HACS validation
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # Drop `ignore: brands` once the home-assistant/brands pull request
+      # carrying the icons from ./brands/ has been merged.
+      - uses: hacs/action@main
+        with:
+          category: integration
+          ignore: brands

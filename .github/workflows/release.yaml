@@ -1,0 +1,33 @@
+name: Release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Stamp the release version into the manifest
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          manifest=custom_components/pool_cover/manifest.json
+          tmp=$(mktemp)
+          jq --arg v "$version" '.version = $v' "$manifest" > "$tmp"
+          mv "$tmp" "$manifest"
+          echo "released version: $version"
+
+      - name: Build the HACS bundle
+        run: |
+          cd custom_components/pool_cover
+          zip -r "${GITHUB_WORKSPACE}/pool_cover.zip" .
+
+      - name: Attach the bundle to the release
+        uses: softprops/action-gh-release@v3
+        with:
+          files: pool_cover.zip

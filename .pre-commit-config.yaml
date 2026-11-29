@@ -1,0 +1,32 @@
+# Every hook brings its own dependencies, so a plain `git commit` works on a
+# fresh checkout with nothing installed by hand. Revisions are bumped weekly by
+# the pre-commit-autoupdate workflow rather than pinned here for good.
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: mixed-line-ending
+      - id: check-yaml
+      - id: check-json
+      - id: check-toml
+      - id: check-merge-conflict
+      - id: check-added-large-files
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.6
+    hooks:
+      - id: ruff-check
+        args: [--fix]
+      - id: ruff-format
+
+  - repo: local
+    hooks:
+      - id: pytest
+        name: pytest (100 % coverage required)
+        entry: pytest
+        language: python
+        additional_dependencies: [pytest, pytest-cov, numpy, Pillow]
+        pass_filenames: false
+        always_run: true

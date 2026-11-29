@@ -3,7 +3,7 @@
 
 Usage::
 
-    python3 tools/preview.py calibration/rois.json snapshot.jpg [out.png]
+    python3 tools/preview.py calibration/detector.json snapshot.jpg [out.png]
 """
 
 from __future__ import annotations

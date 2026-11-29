@@ -29,7 +29,7 @@
   <input type="file" id="file" accept="image/*">
   <label>name <input type="text" id="name" value="pool" size="10"></label>
   <label>role
-    <select id="role"><option value="water">water</option><option value="roller">roller</option></select>
+    <select id="role"><option value="water">water</option><option value="cover_sample">cover_sample</option></select>
   </label>
   <button id="close">Close polygon</button>
   <button id="undo" class="ghost">Undo point</button>
@@ -41,9 +41,14 @@
     <p class="hint">Drop a snapshot above or pick a file, then click the corners of a
       region and press <b>Close polygon</b>. Coordinates are exported relative to the
       frame size, so they survive a resolution change of the stream.</p>
+    <p class="hint">A <b>water</b> region is what the detector votes on: keep it well
+      inside the pool, away from the coping and from the band where the sky reflects.
+      A <b>cover_sample</b> region only feeds calibration &mdash; use one on the stored
+      cover until you have a snapshot of the cover rolled out. The <code>model</code>
+      below is a placeholder; <code>tools/calibrate.py --write</code> fills it in.</p>
     <ul id="list"></ul>
     <textarea id="out" spellcheck="false"></textarea>
-    <p><button id="copy">Copy JSON</button> <span class="hint">save it as calibration/rois.json</span></p>
+    <p><button id="copy">Copy JSON</button> <span class="hint">save it as calibration/detector.json</span></p>
   </aside>
 </main>
 <script>
@@ -76,6 +81,7 @@ cv.onclick = (e) => {
 };
 
 function colourOf(role) { return role === "water" ? "#ff4040" : "#40a0ff"; }
+
 
 function polygon(pts, colour, label) {
   if (!pts.length) return;
@@ -128,11 +134,12 @@ function render() {
       role: r.role,
       polygon: r.polygon.map(([x, y]) => [Number(x.toFixed(4)), Number(y.toFixed(4))]),
     })),
-    metric_threshold: 0.0,
+    model: { water: [0.3333, 0.3333], cover: [0.3333, 0.3000], reject_distance: 0.06 },
     min_luma: 25.0,
     max_luma: 240.0,
     min_valid_ratio: 0.35,
-    max_disagreement: 0.5,
+    max_rejected_ratio: 0.5,
+    min_pixels: 64,
   }, null, 2);
 }
 
