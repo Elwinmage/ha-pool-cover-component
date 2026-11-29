@@ -1,33 +1,78 @@
 name: Release
 
+# Run by hand from the Actions tab: the workflow is what creates the version.
+# It stamps the manifest, commits, tags, and attaches the bundle HACS fetches.
 on:
-  release:
-    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, without the leading v (for example 0.2.0)"
+        required: true
+        type: string
+      prerelease:
+        description: "Mark the GitHub release as a pre-release"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
 jobs:
-  bundle:
+  release:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
-      - name: Stamp the release version into the manifest
+      # The input goes through the environment, never straight into the shell.
+      - name: Check the requested version
+        env:
+          VERSION_INPUT: ${{ inputs.version }}
         run: |
-          version="${GITHUB_REF_NAME#v}"
+          set -euo pipefail
+          version="${VERSION_INPUT#v}"
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.]+)?$'; then
+            echo "::error::'$version' is not a valid version number"
+            exit 1
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null 2>&1; then
+            echo "::error::tag v$version already exists"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Stamp the version into the manifest
+        run: |
+          set -euo pipefail
           manifest=custom_components/pool_cover/manifest.json
           tmp=$(mktemp)
-          jq --arg v "$version" '.version = $v' "$manifest" > "$tmp"
+          jq --arg v "$VERSION" '.version = $v' "$manifest" > "$tmp"
           mv "$tmp" "$manifest"
-          echo "released version: $version"
+          echo "released version: $VERSION"
+
+      - name: Commit and tag
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # Nothing to commit when the manifest already carries that version.
+          git diff --quiet || git commit -am "chore: release v$VERSION"
+          git tag -a "v$VERSION" -m "v$VERSION"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
+          git push origin "refs/tags/v$VERSION"
 
       - name: Build the HACS bundle
         run: |
+          set -euo pipefail
           cd custom_components/pool_cover
           zip -r "${GITHUB_WORKSPACE}/pool_cover.zip" .
 
-      - name: Attach the bundle to the release
+      - name: Publish the release
         uses: softprops/action-gh-release@v3
         with:
+          tag_name: v${{ env.VERSION }}
+          name: v${{ env.VERSION }}
+          generate_release_notes: true
+          prerelease: ${{ inputs.prerelease }}
           files: pool_cover.zip

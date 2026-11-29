@@ -149,11 +149,17 @@ the GitHub actions and the pip requirements.
 | `lint.yaml` | every pre-commit hook, on the whole tree |
 | `hassfest.yaml` | Home Assistant manifest validation |
 | `hacs.yaml` | HACS validation |
-| `release.yaml` | on a published release: stamps the tag into the manifest and attaches `pool_cover.zip` |
+| `release.yaml` | run by hand: cuts the version, tags it, attaches `pool_cover.zip` |
 | `pre-commit-autoupdate.yaml` | weekly hook bump, as a pull request |
 
-Releasing is publishing a GitHub release tagged `vX.Y.Z`: the workflow writes
-that version into `manifest.json` and builds the bundle HACS downloads.
+Releasing is running the **Release** workflow from the Actions tab with the
+version number as input. It refuses a malformed number or one already tagged,
+writes the version into `manifest.json`, commits, tags `vX.Y.Z`, and publishes
+a GitHub release with generated notes and the bundle HACS downloads. There is
+no CHANGELOG in this repository, so those generated notes are the changelog.
+
+The workflow pushes a commit and a tag to the branch it was started from, so
+if that branch is protected, allow the `github-actions` bot to push to it.
 
 ### Icons
 
