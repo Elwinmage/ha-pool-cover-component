@@ -51,16 +51,19 @@ jobs:
           mv "$tmp" "$manifest"
           echo "released version: $VERSION"
 
-      - name: Commit and tag
+      # The tag itself is created by the release step below, through the
+      # GitHub API. Pushing a tag ref from a workflow is what a tag ruleset
+      # blocks, and the API path needs nothing more than contents: write.
+      - name: Commit the release version
+        id: commit
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           # Nothing to commit when the manifest already carries that version.
           git diff --quiet || git commit -am "chore: release v$VERSION"
-          git tag -a "v$VERSION" -m "v$VERSION"
           git push origin "HEAD:${GITHUB_REF_NAME}"
-          git push origin "refs/tags/v$VERSION"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Build the HACS bundle
         run: |
@@ -72,6 +75,7 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           tag_name: v${{ env.VERSION }}
+          target_commitish: ${{ steps.commit.outputs.sha }}
           name: v${{ env.VERSION }}
           generate_release_notes: true
           prerelease: ${{ inputs.prerelease }}

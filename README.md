@@ -203,12 +203,15 @@ the GitHub actions and the pip requirements.
 
 Releasing is running the **Release** workflow from the Actions tab with the
 version number as input. It refuses a malformed number or one already tagged,
-writes the version into `manifest.json`, commits, tags `vX.Y.Z`, and publishes
-a GitHub release with generated notes and the bundle HACS downloads. There is
-no CHANGELOG in this repository, so those generated notes are the changelog.
+writes the version into `manifest.json`, commits, then publishes a GitHub
+release with generated notes and the bundle HACS downloads. There is no
+CHANGELOG in this repository, so those generated notes are the changelog.
 
-The workflow pushes a commit and a tag to the branch it was started from, so
-if that branch is protected, allow the `github-actions` bot to push to it.
+The tag `vX.Y.Z` is created by the release itself, through the GitHub API,
+rather than pushed as a ref: a tag ruleset blocks the push while leaving the
+API path open. The commit, on the other hand, is pushed to the branch the
+workflow was started from, so a protected branch needs to let the
+`github-actions` bot write to it.
 
 ### Icons
 
