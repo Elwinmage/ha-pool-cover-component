@@ -27,6 +27,15 @@ repos:
         name: pytest (100 % coverage required)
         entry: pytest
         language: python
-        additional_dependencies: [pytest, pytest-cov, numpy, Pillow]
+        # The suite boots a real Home Assistant, so the hook needs its test
+        # harness. The first run builds that environment and takes a while.
+        additional_dependencies:
+          - pytest
+          - pytest-cov
+          - pytest-homeassistant-custom-component
+          - numpy
+          - Pillow
+          - PyTurboJPEG
+          - home-assistant-frontend
         pass_filenames: false
         always_run: true

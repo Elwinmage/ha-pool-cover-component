@@ -1,0 +1,61 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Surveiller une piscine",
+        "description": "Choisissez la caméra qui voit la piscine. Le reste se règle ensuite depuis la carte Pool Cover.",
+        "data": {
+          "camera_entity_id": "Caméra",
+          "light_entity_id": "Projecteur de la caméra",
+          "day_interval": "Vérifier toutes les, le jour",
+          "night_interval": "Vérifier toutes les, la nuit"
+        },
+        "data_description": {
+          "light_entity_id": "Allumé juste le temps de prendre les images de nuit, puis éteint.",
+          "night_interval": "La bâche ne bouge quasiment jamais la nuit : inutile d'allumer le projecteur souvent."
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "Cette caméra est déjà surveillée."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Réglages de détection",
+        "description": "La zone de la piscine et les couleurs de référence se règlent depuis la carte, pas ici.",
+        "data": {
+          "light_entity_id": "Projecteur de la caméra",
+          "light_delay": "Attente après l'allumage",
+          "day_interval": "Vérifier toutes les, le jour",
+          "night_interval": "Vérifier toutes les, la nuit",
+          "tolerance": "Tolérance de couleur",
+          "score_low": "En dessous de ce score, la bâche est rangée",
+          "score_high": "Au dessus de ce score, la bâche est déployée",
+          "confirmations": "Mesures concordantes avant de basculer"
+        },
+        "data_description": {
+          "light_delay": "Le temps que la caméra stabilise son exposition et quitte le mode nuit.",
+          "tolerance": "Écart admis entre un pixel et une couleur de référence. Trop serré, tout est rejeté ; trop large, des couleurs étrangères sont comptées comme l'une des deux surfaces.",
+          "confirmations": "Évite qu'un oiseau, une vague ou un nuage fasse basculer l'état."
+        }
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "cover_deployed": { "name": "Bâche déployée" }
+    },
+    "sensor": {
+      "score": { "name": "Score de bâche" },
+      "reason": { "name": "Raison de la détection" }
+    },
+    "number": {
+      "tolerance": { "name": "Tolérance de couleur" }
+    },
+    "camera": {
+      "debug": { "name": "Vue de détection" }
+    }
+  }
+}

@@ -4,7 +4,13 @@
   "codeowners": [
     "@elwinmage"
   ],
-  "config_flow": false,
+  "config_flow": true,
+  "dependencies": [
+    "camera",
+    "frontend",
+    "http",
+    "websocket_api"
+  ],
   "documentation": "https://github.com/elwinmage/ha-pool-cover-component",
   "integration_type": "device",
   "iot_class": "local_polling",

@@ -1,2 +1,6 @@
 pytest
 pytest-cov
+pytest-homeassistant-custom-component
+# Pulled in by the Home Assistant components this integration depends on.
+PyTurboJPEG
+home-assistant-frontend

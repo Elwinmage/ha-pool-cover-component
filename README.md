@@ -90,34 +90,58 @@ answers `not calibrated` rather than inventing a state.
 The file based workflow below remains, for development and for replaying a
 set of archived snapshots.
 
-## Status
+## Installing
 
-This repository currently ships the **detection engine and the calibration
-tools**. The Home Assistant layer — config flow, coordinator, spotlight
-sequencing, `binary_sensor` / `sensor` / debug `camera` entities — is next, once
-the references are confirmed against a full set of labelled snapshots.
+Add this repository to HACS as a custom integration, install it, restart Home
+Assistant, then **Settings → Devices & services → Add integration → Pool Cover
+Detection** and pick the camera that sees the pool. The card is served by the
+integration itself, so there is no resource to add by hand.
 
-The integration is therefore **not loadable yet**; do not copy it into
-`config/custom_components` for now.
+Each watched camera gets five entities:
 
-## Calibration workflow
+| entity | what it is |
+|---|---|
+| `binary_sensor` *Cover deployed* | on when the cover is over the water, `unknown` while undecided |
+| `sensor` *Cover score* | share of the pool surface matching the cover colour |
+| `sensor` *Detection reason* | why the last frame was decided, or why it was not |
+| `number` *Colour tolerance* | the accepted distance to a reference colour |
+| `camera` *Detection view* | the analysed frame with the classified pixels tinted |
 
-1. Capture labelled snapshots, see
-   [`calibration/README.md`](calibration/README.md).
-2. Open `tools/roi_picker.html` in a browser, drop one snapshot on it, and
-   click the corners of the pool surface. Keep the region well inside the
-   water, away from the coping and from the band where the sky reflects.
-   Save the exported JSON as `calibration/detector.json`.
-3. Learn the reference colours and check them against every labelled image:
-   ```bash
-   python3 tools/calibrate.py calibration/detector.json calibration/samples/
-   python3 tools/calibrate.py calibration/detector.json calibration/samples/ --write
-   ```
-4. Check one frame visually. The overlay tints cover pixels magenta, water
-   pixels green and rejected ones orange:
-   ```bash
-   python3 tools/preview.py calibration/detector.json some_snapshot.jpg
-   ```
+## Setting it up from the card
+
+Add the **Pool Cover** card to a dashboard and pick the pool. It has four
+modes, and the first two are the whole setup:
+
+1. **Pool area** — click the corners of the water, then close the shape. Stay
+   well inside the pool, away from the coping and from the band where the sky
+   reflects: those are where false positives come from.
+2. **Reference colour** — click the cover. Clicking it *inside* the pool area
+   means it is lying on the water; clicking it *outside* means it is stored,
+   and the bare water is learned from the whole region at the same time. The
+   click carries its own label, so there is no state to declare and nothing to
+   get wrong. A colour sampled off the water is accepted but flagged as
+   provisional: a rolled up cover is not lit like a flat one.
+3. **View** — the analysed frame, cover in magenta, water in green, rejected
+   pixels in orange. A misplaced region shows up immediately.
+4. **Probe** — click anywhere to read the distance from that spot to each
+   reference and the resulting verdict. This is what makes a misbehaving
+   sensor diagnosable instead of a matter of guessing.
+
+The **tolerance** slider is the margin the detector allows: how far a pixel may
+sit from a reference colour and still be counted as that surface. Too tight and
+everything falls into "rejected" and the frame is declared unusable; too wide
+and foreign colours — a grey sky on the water, wet leaves — get counted as one
+of the two surfaces. The card checks any new model against the frame it was
+learned from, so a reference that cannot classify its own calibration image is
+reported rather than silently stored.
+
+### Night frames
+
+If the camera has a spotlight, give its entity to the integration: at night it
+is switched on, the first frame is thrown away while the exposure settles, the
+second is kept, and the light goes back off — including when the capture fails.
+The cover almost never moves at night, so the night interval defaults to half
+an hour rather than the five minutes used in daylight.
 
 ## Development
 

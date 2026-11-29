@@ -1,0 +1,61 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Watch a pool",
+        "description": "Pick the camera that sees the pool. Everything else is set up afterwards from the Pool Cover card.",
+        "data": {
+          "camera_entity_id": "Camera",
+          "light_entity_id": "Camera spotlight",
+          "day_interval": "Check every, during the day",
+          "night_interval": "Check every, at night"
+        },
+        "data_description": {
+          "light_entity_id": "Switched on just long enough to take the night frames, then switched back off.",
+          "night_interval": "The cover rarely moves at night, so there is little reason to fire the spotlight often."
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "That camera is already watched."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Detection settings",
+        "description": "The pool region and the reference colours are set from the card, not here.",
+        "data": {
+          "light_entity_id": "Camera spotlight",
+          "light_delay": "Wait after switching the light on",
+          "day_interval": "Check every, during the day",
+          "night_interval": "Check every, at night",
+          "tolerance": "Colour tolerance",
+          "score_low": "Below this score, the cover is stored",
+          "score_high": "Above this score, the cover is deployed",
+          "confirmations": "Agreeing measurements before switching"
+        },
+        "data_description": {
+          "light_delay": "Time for the camera to settle its exposure and leave night mode.",
+          "tolerance": "How far a pixel may sit from a reference colour and still be counted. Too tight rejects everything, too wide counts foreign colours as one of the two surfaces.",
+          "confirmations": "Guards against a bird, a wave or a passing cloud flipping the state."
+        }
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "cover_deployed": { "name": "Cover deployed" }
+    },
+    "sensor": {
+      "score": { "name": "Cover score" },
+      "reason": { "name": "Detection reason" }
+    },
+    "number": {
+      "tolerance": { "name": "Colour tolerance" }
+    },
+    "camera": {
+      "debug": { "name": "Detection view" }
+    }
+  }
+}
