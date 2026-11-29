@@ -14,9 +14,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # Drop `ignore: brands` once the home-assistant/brands pull request
-      # carrying the icons from ./brands/ has been merged.
+      # The brands check is satisfied by custom_components/pool_cover/brand/,
+      # shipped with the integration since Home Assistant 2026.3.
       - uses: hacs/action@main
         with:
           category: integration
-          ignore: brands

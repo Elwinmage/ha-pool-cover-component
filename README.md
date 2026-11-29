@@ -212,5 +212,27 @@ if that branch is protected, allow the `github-actions` bot to push to it.
 
 ### Icons
 
-The brand artwork lives in [`brands/`](brands/README.md) and has to be
-submitted to home-assistant/brands separately.
+The brand images live in `custom_components/pool_cover/brand/` and travel with
+the integration: since Home Assistant 2026.3 a custom integration serves its
+own, and local images take priority over the brands CDN, so there is no pull
+request to home-assistant/brands to make.
+
+| file | size |
+|---|---|
+| `icon.png` | 256 × 256 |
+| `icon@2x.png` | 512 × 512 |
+| `logo.png` | 512 × 256 |
+| `logo@2x.png` | 1024 × 512 |
+| `dark_logo.png`, `dark_logo@2x.png` | the same wordmark, lightened for dark backgrounds |
+
+Regenerate them with:
+
+```bash
+python3 tools/make_brand_icons.py custom_components/pool_cover/brand
+```
+
+The drawing is built from primitives — a pool seen from above, half open water
+and half under the bubble cover, which is the distinction the integration
+reports. Colours and proportions are constants at the top of the script, so a
+different palette is a one line change. Nothing is taken from a third-party
+logo.

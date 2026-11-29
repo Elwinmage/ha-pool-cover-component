@@ -7,9 +7,13 @@ which is exactly the distinction the integration reports.  Everything is drawn
 from primitives at a large size and downsampled, so the result stays clean at
 the sizes the brands repository asks for.
 
+Since Home Assistant 2026.3 a custom integration ships these itself, in a
+``brand/`` folder inside the integration directory, so they travel with the
+release bundle and no pull request to home-assistant/brands is needed.
+
 Usage::
 
-    python3 tools/make_brand_icons.py brands/custom_integrations/pool_cover
+    python3 tools/make_brand_icons.py custom_components/pool_cover/brand
 """
 
 from __future__ import annotations
@@ -28,6 +32,7 @@ COVER_BOTTOM = (22, 48, 107)
 EDGE = (155, 190, 255)
 BUBBLE = (92, 132, 214)
 WORDMARK = (30, 90, 156)
+WORDMARK_DARK = (126, 190, 255)
 TEXT = "Pool Cover"
 FONTS = (
     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
@@ -101,8 +106,12 @@ def load_font(size: int) -> ImageFont.FreeTypeFont:
     return ImageFont.load_default(size)
 
 
-def draw_logo(width: int, height: int) -> Image.Image:
-    """Return the wordmark: the icon next to the integration name."""
+def draw_logo(width: int, height: int, dark: bool = False) -> Image.Image:
+    """Return the wordmark: the icon next to the integration name.
+
+    The ``dark`` variant lightens the text, which would otherwise be a deep
+    blue sitting on a dark background.
+    """
     scale = 4
     canvas = Image.new("RGBA", (width * scale, height * scale), (0, 0, 0, 0))
     side = round(height * scale * 0.80)
@@ -123,7 +132,8 @@ def draw_logo(width: int, height: int) -> Image.Image:
             break
         size = round(size * 0.92)
 
-    pen.text((left, canvas.height / 2), TEXT, font=font, fill=(*WORDMARK, 255), anchor="lm")
+    colour = WORDMARK_DARK if dark else WORDMARK
+    pen.text((left, canvas.height / 2), TEXT, font=font, fill=(*colour, 255), anchor="lm")
     return canvas.resize((width, height), Image.LANCZOS)
 
 
@@ -140,6 +150,8 @@ def main(argv: list[str]) -> int:
         "icon@2x.png": draw_icon(512),
         "logo.png": draw_logo(512, 256),
         "logo@2x.png": draw_logo(1024, 512),
+        "dark_logo.png": draw_logo(512, 256, dark=True),
+        "dark_logo@2x.png": draw_logo(1024, 512, dark=True),
     }
     for name, image in written.items():
         path = target / name
