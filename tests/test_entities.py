@@ -69,3 +69,16 @@ async def test_debug_camera_serves_the_annotated_frame(hass, entry, snapshot):
     camera = PoolCoverDebugCamera(entry.runtime_data)
     assert (await camera.async_camera_image()).startswith(b"\x89PNG")
     assert hass.states.get(DEBUG) is not None
+
+
+async def test_frame_camera_serves_the_analysed_frame(hass, entry, snapshot):
+    """The plain view hands back exactly the frame the detector worked on."""
+    from custom_components.pool_cover.camera import PoolCoverFrameCamera
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    coordinator = entry.runtime_data
+    camera = PoolCoverFrameCamera(coordinator)
+    assert await camera.async_camera_image() == coordinator.last_frame
+    assert hass.states.get("camera.pool_analysed_frame") is not None

@@ -64,5 +64,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: PoolCoverConfigEntry) -
 
 
 async def async_reload_entry(hass: HomeAssistant, entry: PoolCoverConfigEntry) -> None:
-    """Apply edited options without a restart."""
+    """Reload after an options change, unless the card already applied it."""
+    if entry.runtime_data.consume_skip_reload():
+        return
     await hass.config_entries.async_reload(entry.entry_id)

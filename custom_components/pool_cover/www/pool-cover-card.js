@@ -8,7 +8,7 @@
  * what comes back.
  */
 
-const CARD_VERSION = "0.2.0";
+const CARD_VERSION = "0.6.0";
 
 const MODES = [
   { id: "view", label: "View", hint: "The analysed frame: cover in magenta, water in green, rejected pixels in orange." },
@@ -62,14 +62,34 @@ class PoolCoverCard extends HTMLElement {
     return this._hass.callWS({ type: `pool_cover/${type}`, entry_id: this._config.entry_id, ...payload });
   }
 
+  _failure(err) {
+    // Home Assistant rejects with {code, message}; a thrown Error has neither.
+    const code = err && err.code ? `${err.code}: ` : "";
+    const text = (err && (err.message || err.error)) || String(err);
+    return { level: "error", text: `${code}${text}` };
+  }
+
   async _refresh() {
+    // Never clears the current message: it is usually the answer to the click
+    // that triggered this very refresh. Messages are cleared when the next
+    // action starts, or when the mode changes.
     try {
       this._info = await this._call("describe");
-      this._message = null;
     } catch (err) {
-      this._message = { level: "error", text: err.message || String(err) };
+      this._message = this._failure(err);
     }
     this._render();
+    this._maybeAutoLight();
+  }
+
+  async _maybeAutoLight() {
+    // At night the live stream is unusable, so take one lit frame as soon as
+    // the card opens. Once per card, never on every render.
+    if (this._autoLit || !this._info) return;
+    this._autoLit = true;
+    if (this._info.at_night && this._info.light_entity_id && !this._info.has_frame) {
+      await this._capture(true);
+    }
   }
 
   /* ---------------------------------------------------------------- actions */
@@ -77,13 +97,15 @@ class PoolCoverCard extends HTMLElement {
   async _guard(action) {
     if (this._busy) return;
     this._busy = true;
+    this._message = null;
     this._render();
     try {
       await action();
     } catch (err) {
-      this._message = { level: "error", text: err.message || String(err) };
+      this._message = this._failure(err);
     } finally {
       this._busy = false;
+      this._stamp = Date.now();
       await this._refresh();
     }
   }
@@ -127,6 +149,17 @@ class PoolCoverCard extends HTMLElement {
     });
   }
 
+  _capture(forceLight) {
+    return this._guard(async () => {
+      const result = await this._call("capture", { force_light: Boolean(forceLight) });
+      const taken = forceLight ? "Frame taken with the spotlight on" : "New measurement taken";
+      const reading = result.detection
+        ? ` — the pool reads ${(result.detection.score * 100).toFixed(0)} %`
+        : "";
+      this._message = { level: "ok", text: `${taken}${reading}.` };
+    });
+  }
+
   _setTolerance(value) {
     this._guard(async () => {
       await this._call("set_tolerance", { tolerance: Number(value) });
@@ -156,9 +189,12 @@ class PoolCoverCard extends HTMLElement {
   _imageUrl() {
     const info = this._info;
     if (!info) return null;
-    // The annotated view only makes sense once there is something to annotate.
+    // Never the live stream: at night that one is dark. The analysed frame is
+    // the one taken with the spotlight on, and the only one worth clicking.
     const annotated = this._mode === "view" && info.debug_entity_id && info.model;
-    const entity = annotated ? info.debug_entity_id : info.camera_entity_id;
+    const entity =
+      (annotated ? info.debug_entity_id : info.has_frame && info.frame_entity_id) ||
+      info.camera_entity_id;
     const state = this._hass.states[entity];
     if (!state || !state.attributes.access_token) return null;
     return `/api/camera_proxy/${entity}?token=${state.attributes.access_token}&_=${this._stamp || 0}`;
@@ -227,10 +263,16 @@ class PoolCoverCard extends HTMLElement {
                  color: var(--primary-text-color); border-radius: 16px; padding: 5px 12px; cursor: pointer; }
         button[aria-pressed="true"] { background: var(--primary-color); color: var(--text-primary-color); border-color: transparent; }
         button:disabled { opacity: .5; cursor: default; }
-        .hint { color: var(--secondary-text-color); font-size: .85rem; margin: 4px 0 8px; }
+        .hint { color: var(--secondary-text-color); font-size: .85rem; margin: 4px 0 8px;
+                user-select: text; -webkit-user-select: text; }
         .row { display: flex; align-items: center; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
         input[type=range] { flex: 1 1 160px; }
-        .msg { margin-top: 10px; padding: 8px 10px; border-radius: 6px; font-size: .9rem; }
+        .msg { margin-top: 10px; padding: 8px 10px; border-radius: 6px; font-size: .9rem;
+               display: flex; align-items: flex-start; gap: 8px; }
+        /* Error text is meant to be read, copied and pasted into an issue. */
+        .msg-text { flex: 1; user-select: text; -webkit-user-select: text; cursor: text;
+                    word-break: break-word; white-space: pre-wrap; }
+        .msg button { flex: none; padding: 2px 10px; font-size: .8rem; }
         .msg.ok { background: #10b98122; }
         .msg.warn { background: #f59e0b22; }
         .msg.error { background: #ef444422; }
@@ -243,6 +285,7 @@ class PoolCoverCard extends HTMLElement {
           <span class="score"></span>
         </div>
         <div class="frame"><img alt=""><canvas></canvas></div>
+        <div class="capture row"></div>
         <div class="modes"></div>
         <div class="hint"></div>
         <div class="actions row"></div>
@@ -266,7 +309,13 @@ class PoolCoverCard extends HTMLElement {
       this._config.title || (info && info.camera_entity_id) || "Pool cover";
 
     const deployed = info ? info.deployed : undefined;
-    const label = STATE_LABEL[String(deployed)] || "…";
+    const raw = info && info.detection ? info.detection.deployed : undefined;
+    let label = STATE_LABEL[String(deployed)] || "…";
+    // Right after a calibration the filter starts from scratch and needs a
+    // couple of agreeing frames; say what the frame reads meanwhile.
+    if (deployed === null && (raw === true || raw === false)) {
+      label = `${STATE_LABEL[String(raw)]} (confirming)`;
+    }
     const stateEl = root.querySelector(".state");
     stateEl.textContent = label;
     stateEl.className = `state ${deployed === true ? "on" : deployed === false ? "off" : "unknown"}`;
@@ -288,6 +337,7 @@ class PoolCoverCard extends HTMLElement {
       button.addEventListener("click", () => {
         this._mode = mode.id;
         this._points = [];
+        this._message = null;
         this._stamp = Date.now();
         this._render();
       });
@@ -295,18 +345,96 @@ class PoolCoverCard extends HTMLElement {
     }
     root.querySelector(".hint").textContent = MODES.find((m) => m.id === this._mode).hint;
 
+    this._renderCapture(root.querySelector(".capture"));
     this._renderActions(root.querySelector(".actions"));
     this._renderTolerance(root.querySelector(".tolerance"));
 
-    const msg = root.querySelector(".msg");
-    if (this._message) {
-      msg.hidden = false;
-      msg.className = `msg ${this._message.level}`;
-      msg.textContent = this._message.text;
-    } else {
-      msg.hidden = true;
-    }
+    this._renderMessage(root.querySelector(".msg"));
     this._paint();
+  }
+
+  _renderCapture(host) {
+    host.innerHTML = "";
+    const info = this._info;
+    if (!info) return;
+
+    const add = (label, handler, disabled, title) => {
+      const button = document.createElement("button");
+      button.textContent = label;
+      button.disabled = this._busy || disabled;
+      if (title) button.title = title;
+      button.addEventListener("click", handler);
+      host.appendChild(button);
+    };
+    add(
+      "Measure now",
+      () => this._capture(false),
+      false,
+      "Takes a frame and updates the state; the spotlight fires on its own after dark"
+    );
+    add(
+      "Measure with light",
+      () => this._capture(true),
+      !info.light_entity_id,
+      info.light_entity_id
+        ? `Switches ${info.light_entity_id} on just for the shot, daylight included`
+        : "No spotlight configured for this camera"
+    );
+
+    const note = document.createElement("span");
+    note.className = "hint";
+    if (!info.has_frame) {
+      note.textContent = "No frame analysed yet — take one before outlining the pool.";
+    } else if (info.at_night) {
+      note.textContent = info.light_entity_id
+        ? "It is dark: frames are taken with the spotlight on."
+        : "It is dark and no spotlight is configured; the frame may be unusable.";
+    }
+    if (note.textContent) host.appendChild(note);
+  }
+
+  _renderMessage(host) {
+    if (!this._message) {
+      host.hidden = true;
+      return;
+    }
+    host.hidden = false;
+    host.className = `msg ${this._message.level}`;
+    host.innerHTML = "";
+
+    const text = document.createElement("span");
+    text.className = "msg-text";
+    text.textContent = this._message.text;
+    host.appendChild(text);
+
+    const copy = document.createElement("button");
+    copy.textContent = "Copy";
+    copy.addEventListener("click", async () => {
+      const done = await this._copy(this._message.text, text);
+      copy.textContent = done ? "Copied" : "Selected";
+      setTimeout(() => {
+        copy.textContent = "Copy";
+      }, 1500);
+    });
+    host.appendChild(copy);
+  }
+
+  async _copy(value, node) {
+    // navigator.clipboard needs a secure context; plain http dashboards do
+    // not get one, so fall back to selecting the text for the user.
+    try {
+      await navigator.clipboard.writeText(value);
+      return true;
+    } catch {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const selection = this.shadowRoot.getSelection
+        ? this.shadowRoot.getSelection()
+        : window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      return false;
+    }
   }
 
   _renderActions(host) {
@@ -344,7 +472,7 @@ class PoolCoverCard extends HTMLElement {
     slider.type = "range";
     slider.min = min;
     slider.max = max;
-    slider.step = 0.005;
+    slider.step = 0.001;
     slider.value = this._info.tolerance;
     slider.disabled = this._busy || !this._info.model;
     slider.addEventListener("input", () => {

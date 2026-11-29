@@ -12,7 +12,7 @@ from typing import Any
 from homeassistant.components import camera
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_ENTITY_ID, SERVICE_TURN_OFF, SERVICE_TURN_ON
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.sun import is_up
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -75,6 +75,7 @@ class PoolCoverCoordinator(DataUpdateCoordinator[CoverStatus]):
         self.tracker = CoverStateTracker()
         self.last_frame: bytes | None = None
         self._capture_lock = asyncio.Lock()
+        self._skip_reload = False
         super().__init__(
             hass,
             _LOGGER,
@@ -140,16 +141,24 @@ class PoolCoverCoordinator(DataUpdateCoordinator[CoverStatus]):
         image = await camera.async_get_image(self.hass, self.camera_entity_id)
         return image.content
 
-    async def async_capture(self) -> bytes:
+    @property
+    def light_entity_id(self) -> str | None:
+        """Return the spotlight to use for night frames, if any."""
+        return self.option(CONF_LIGHT, None)
+
+    async def async_capture(self, force_light: bool = False) -> bytes:
         """Return a frame, lighting the camera spotlight first when it is dark.
 
         The first frame after the light comes on is thrown away: the camera is
         still adjusting its exposure and leaving night mode, and a reference
         colour learned from it would not match the ones measured afterwards.
+
+        ``force_light`` runs the same sequence in broad daylight, which is what
+        the card asks for when the user wants to see the pool lit right now.
         """
-        light = self.option(CONF_LIGHT, None)
+        light = self.light_entity_id
         async with self._capture_lock:
-            if not light or not self.at_night():
+            if not light or not (force_light or self.at_night()):
                 return await self._snapshot()
 
             await self.hass.services.async_call(
@@ -195,6 +204,13 @@ class PoolCoverCoordinator(DataUpdateCoordinator[CoverStatus]):
 
     # --- actions used by the card ------------------------------------------
 
+    async def async_refresh_frame(self, force_light: bool = False) -> bytes:
+        """Take a fresh frame for the card and keep it as the current one."""
+        frame = await self.async_capture(force_light=force_light)
+        self.last_frame = frame
+        self.async_update_listeners()
+        return frame
+
     async def async_annotated_frame(self) -> bytes | None:
         """Return the last frame with the classification drawn over it."""
         frame, config = self.last_frame, self.detector_config()
@@ -210,8 +226,7 @@ class PoolCoverCoordinator(DataUpdateCoordinator[CoverStatus]):
         config = self.detector_config()
         if config is None:
             raise DetectorError("draw the pool region before picking a colour")
-        frame = await self.async_capture()
-        self.last_frame = frame
+        frame = await self.async_refresh_frame()
         return await self.hass.async_add_executor_job(
             learn_from_click, frame, point, config, radius or DEFAULT_SAMPLE_RADIUS
         )
@@ -221,19 +236,55 @@ class PoolCoverCoordinator(DataUpdateCoordinator[CoverStatus]):
         config = self.detector_config()
         if config is None:
             raise DetectorError("draw the pool region first")
-        frame = self.last_frame or await self.async_capture()
-        self.last_frame = frame
+        frame = self.last_frame or await self.async_refresh_frame()
         return await self.hass.async_add_executor_job(
             explain, frame, point, config, radius or DEFAULT_SAMPLE_RADIUS
         )
 
+    @callback
+    def consume_skip_reload(self) -> bool:
+        """Return whether the pending options change was applied in place."""
+        skip, self._skip_reload = self._skip_reload, False
+        return skip
+
     async def async_store(self, **options: Any) -> None:
-        """Persist options coming from the card and run a fresh cycle."""
+        """Persist options coming from the card and apply them in place.
+
+        Reloading the entry would rebuild the coordinator, which throws away
+        the frame the card is working on and, after dark, fires the spotlight
+        again on the next cycle -- once per saved click. So the change is
+        applied here and the reload listener is told to stand down.
+        """
+        self._skip_reload = True
         self.hass.config_entries.async_update_entry(
             self.entry, options={**self.entry.options, **options}
         )
+        self.apply_options()
         self.tracker.reset()
-        await self.async_request_refresh()
+        await self.async_reanalyse()
+
+    async def async_reanalyse(self) -> None:
+        """Re-run the analysis on the frame at hand.
+
+        Called after the card changes a region, a colour or the tolerance: the
+        answer must change at once, and re-reading the camera would fire the
+        spotlight again for a frame we already have.
+        """
+        frame = self.last_frame
+        if frame is None:
+            # Nothing to re-analyse yet, so run a full cycle now. A debounced
+            # request would answer in ten seconds and leave a timer behind.
+            await self.async_refresh()
+            return
+
+        config = self.detector_config()
+        if config is None:
+            detection = Detection(0.0, None, "no region configured")
+        else:
+            detection = await self.hass.async_add_executor_job(analyse, frame, config)
+        self.async_set_updated_data(
+            CoverStatus(detection, self.tracker.update(detection), self.at_night())
+        )
 
 
 def _render(frame: bytes, config: DetectorConfig, detection: Detection | None) -> bytes:

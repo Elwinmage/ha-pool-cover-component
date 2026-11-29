@@ -33,7 +33,8 @@ class PoolCoverToleranceNumber(PoolCoverEntity, NumberEntity):
     _attr_mode = NumberMode.SLIDER
     _attr_native_min_value = MIN_REJECT_DISTANCE
     _attr_native_max_value = MAX_REJECT_DISTANCE
-    _attr_native_step = 0.005
+    _attr_native_step = 0.001
+    _attr_suggested_display_precision = 3
 
     def __init__(self, coordinator) -> None:
         """Create the entity."""

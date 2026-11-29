@@ -45,17 +45,30 @@
   },
   "entity": {
     "binary_sensor": {
-      "cover_deployed": { "name": "Cover deployed" }
+      "cover_deployed": {
+        "name": "Cover deployed"
+      }
     },
     "sensor": {
-      "score": { "name": "Cover score" },
-      "reason": { "name": "Detection reason" }
+      "score": {
+        "name": "Cover score"
+      },
+      "reason": {
+        "name": "Detection reason"
+      }
     },
     "number": {
-      "tolerance": { "name": "Colour tolerance" }
+      "tolerance": {
+        "name": "Colour tolerance"
+      }
     },
     "camera": {
-      "debug": { "name": "Detection view" }
+      "frame": {
+        "name": "Analysed frame"
+      },
+      "debug": {
+        "name": "Detection view"
+      }
     }
   }
 }

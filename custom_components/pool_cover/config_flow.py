@@ -138,7 +138,7 @@ class PoolCoverOptionsFlow(OptionsFlow):
                     selector.NumberSelectorConfig(
                         min=MIN_REJECT_DISTANCE,
                         max=MAX_REJECT_DISTANCE,
-                        step=0.005,
+                        step=0.001,
                         mode=selector.NumberSelectorMode.SLIDER,
                     )
                 ),

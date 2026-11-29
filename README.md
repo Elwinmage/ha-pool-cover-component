@@ -97,7 +97,7 @@ Assistant, then **Settings → Devices & services → Add integration → Pool C
 Detection** and pick the camera that sees the pool. The card is served by the
 integration itself, so there is no resource to add by hand.
 
-Each watched camera gets five entities:
+Each watched camera gets six entities:
 
 | entity | what it is |
 |---|---|
@@ -105,7 +105,8 @@ Each watched camera gets five entities:
 | `sensor` *Cover score* | share of the pool surface matching the cover colour |
 | `sensor` *Detection reason* | why the last frame was decided, or why it was not |
 | `number` *Colour tolerance* | the accepted distance to a reference colour |
-| `camera` *Detection view* | the analysed frame with the classified pixels tinted |
+| `camera` *Analysed frame* | the frame the detector worked on, lit by the spotlight at night |
+| `camera` *Detection view* | the same frame with the classified pixels tinted |
 
 ## Setting it up from the card
 
@@ -142,6 +143,30 @@ is switched on, the first frame is thrown away while the exposure settles, the
 second is kept, and the light goes back off — including when the capture fails.
 The cover almost never moves at night, so the night interval defaults to half
 an hour rather than the five minutes used in daylight.
+
+The card never shows the live stream, which after dark is a dark picture you
+cannot click on. It shows the **analysed frame** instead — the lit one. Two
+buttons sit above the modes. *Measure now* takes a frame, analyses it and
+updates the state — the spotlight fires on its own after dark. *Measure with
+light* runs the spotlight sequence on demand, in broad daylight too. Both count
+as measurements, so a couple of clicks is enough to confirm a state by hand
+rather than waiting for the next scheduled cycle.
+
+When the card is opened after dark with a spotlight configured and no frame
+yet, it takes one lit frame by itself, once, so there is something usable to
+outline and click straight away.
+
+Every failure comes back with a code and a sentence: a dead camera says so, a
+missing region says to draw one first, a stale card says the pool is gone.
+Nothing surfaces as "Unknown error". The message is selectable and carries a
+**Copy** button, so it can go straight into an issue; on a plain http
+dashboard, where the clipboard API is unavailable, the button selects the text
+instead.
+
+Saving from the card — an area, a colour, a tolerance — is applied in place
+rather than by reloading the integration. A reload would rebuild the
+coordinator, throw away the frame being worked on, and fire the spotlight again
+on the next cycle, once per saved click.
 
 ## Development
 

@@ -231,3 +231,58 @@ async def test_region_without_a_model_is_still_a_configuration(hass, entry, snap
     config = make(hass, entry).detector_config()
     assert config is not None
     assert config.model is None
+
+
+async def test_card_changes_keep_the_coordinator_alive(hass, entry, snapshot):
+    """Saving from the card must not rebuild everything behind it.
+
+    A reload would drop the frame the card is working on and, after dark, fire
+    the spotlight again on the next cycle -- once per saved click.
+    """
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    coordinator = entry.runtime_data
+    assert coordinator.last_frame is not None
+
+    await coordinator.async_store(**{CONF_TOLERANCE: 0.08, "score_high": 0.75})
+    await hass.async_block_till_done()
+
+    assert entry.runtime_data is coordinator
+    assert coordinator.last_frame is not None
+    assert entry.options[CONF_TOLERANCE] == 0.08
+    # Applied in place, not through a restart.
+    assert coordinator.tracker.score_high == 0.75
+
+
+async def test_a_new_colour_changes_the_answer_at_once(hass, entry, snapshot):
+    """Calibrating must not wait for the next camera cycle to show its effect."""
+    snapshot.return_value.content = frame_bytes(COVER)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    coordinator = entry.runtime_data
+    before = snapshot.await_count
+
+    await coordinator.async_store(**{CONF_TOLERANCE: 0.2})
+    await hass.async_block_till_done()
+
+    # Re-analysed from the frame at hand: the camera was not read again, which
+    # at night would mean firing the spotlight for a frame we already have.
+    assert snapshot.await_count == before
+    assert coordinator.data.detection.reason == "ok"
+    assert coordinator.data.detection.deployed is True
+
+
+async def test_reanalysing_without_a_frame_asks_for_one(hass, entry, snapshot):
+    """With nothing captured yet, a stored change triggers a capture."""
+    coordinator = make(hass, entry)
+    assert coordinator.last_frame is None
+    await coordinator.async_reanalyse()
+    assert snapshot.await_count == 1
+
+
+async def test_reanalysing_without_a_region(hass, blank_entry, snapshot):
+    """An uncalibrated entry re-analyses to the same honest non-answer."""
+    coordinator = make(hass, blank_entry)
+    await coordinator._async_update_data()
+    await coordinator.async_reanalyse()
+    assert coordinator.data.detection.reason == "no region configured"

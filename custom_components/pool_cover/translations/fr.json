@@ -45,17 +45,30 @@
   },
   "entity": {
     "binary_sensor": {
-      "cover_deployed": { "name": "Bâche déployée" }
+      "cover_deployed": {
+        "name": "Bâche déployée"
+      }
     },
     "sensor": {
-      "score": { "name": "Score de bâche" },
-      "reason": { "name": "Raison de la détection" }
+      "score": {
+        "name": "Score de bâche"
+      },
+      "reason": {
+        "name": "Raison de la détection"
+      }
     },
     "number": {
-      "tolerance": { "name": "Tolérance de couleur" }
+      "tolerance": {
+        "name": "Tolérance de couleur"
+      }
     },
     "camera": {
-      "debug": { "name": "Vue de détection" }
+      "frame": {
+        "name": "Image analysée"
+      },
+      "debug": {
+        "name": "Vue de détection"
+      }
     }
   }
 }
