@@ -1,4 +1,5 @@
 # Pool Cover Detection
+> <a href="https://elwinmage.github.io/elwintech/en/"><img src="https://raw.githubusercontent.com/Elwinmage/elwintech/main/assets/icones/ha-house-view-component.webp" height="24" align="absmiddle" alt="ElwinTech" /></a> Part of [**ElwinTech**](https://elwinmage.github.io/elwintech/en/) — the whole house in Home Assistant, with its animated 3D view: building, water, aquarium, maintenance and infrastructure.
 
 Tell Home Assistant whether the pool cover is **rolled out over the water** or
 **stored away**, using nothing but a snapshot from a camera that already
