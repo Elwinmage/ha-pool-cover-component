@@ -8,12 +8,12 @@
  * what comes back.
  */
 
-const CARD_VERSION = "0.6.0";
+const CARD_VERSION = "0.7.0";
 
 const MODES = [
   { id: "view", label: "View", hint: "The analysed frame: cover in magenta, water in green, rejected pixels in orange." },
   { id: "region", label: "Pool area", hint: "Click the corners of the water, then close the shape. Stay well inside the pool, away from the coping and from the band where the sky reflects." },
-  { id: "colour", label: "Reference colour", hint: "Click the cover. Inside the pool area means it is lying on the water; outside means it is stored, and the bare water is learned at the same time." },
+  { id: "colour", label: "Reference colour", hint: "Click the cover. Inside the pool area means it is lying on the water; outside means it is stored, and the bare water is learned at the same time. Each click adds a reference rather than replacing one, so teach it again whenever the light is different." },
   { id: "probe", label: "Probe", hint: "Click anywhere to see how that spot is read and how close the call was." },
 ];
 
@@ -393,6 +393,29 @@ class PoolCoverCard extends HTMLElement {
     if (note.textContent) host.appendChild(note);
   }
 
+  _renderReferences(host) {
+    const counts = this._info && this._info.samples;
+    const note = document.createElement("span");
+    note.className = "hint";
+    note.textContent = counts
+      ? `Learned so far: ${counts.water} water, ${counts.cover} cover.`
+      : "No reference colour learned yet.";
+    host.appendChild(note);
+
+    if (!counts) return;
+    const forget = document.createElement("button");
+    forget.textContent = "Forget colours";
+    forget.title = "Start over from no reference at all";
+    forget.disabled = this._busy;
+    forget.addEventListener("click", () =>
+      this._guard(async () => {
+        await this._call("forget_colours");
+        this._message = { level: "warn", text: "Reference colours cleared." };
+      })
+    );
+    host.appendChild(forget);
+  }
+
   _renderMessage(host) {
     if (!this._message) {
       host.hidden = true;
@@ -439,6 +462,10 @@ class PoolCoverCard extends HTMLElement {
 
   _renderActions(host) {
     host.innerHTML = "";
+    if (this._mode === "colour") {
+      this._renderReferences(host);
+      return;
+    }
     if (this._mode !== "region") return;
     const add = (label, handler, disabled) => {
       const button = document.createElement("button");

@@ -129,6 +129,14 @@ modes, and the first two are the whole setup:
    click carries its own label, so there is no state to declare and nothing to
    get wrong. A colour sampled off the water is accepted but flagged as
    provisional: a rolled up cover is not lit like a flat one.
+
+   **Click again whenever the light is different.** Each surface is described
+   by a *set* of reference colours, not one: water at dawn, water under a grey
+   sky, water lit by the spotlight are three different colours, and a model
+   holding all three recognises the pool in all three conditions. Clicks add
+   up — *Forget colours* starts over. Two or three per surface, taken at
+   different times of day, is what makes the detection hold through the
+   seasons.
 3. **View** — the analysed frame, cover in magenta, water in green, rejected
    pixels in orange. A misplaced region shows up immediately.
 4. **Probe** — click anywhere to read the distance from that spot to each
@@ -139,7 +147,13 @@ The **tolerance** slider is the margin the detector allows: how far a pixel may
 sit from a reference colour and still be counted as that surface. Too tight and
 everything falls into "rejected" and the frame is declared unusable; too wide
 and foreign colours — a grey sky on the water, wet leaves — get counted as one
-of the two surfaces. The card checks any new model against the frame it was
+of the two surfaces. It stays whatever you set it to: learning a colour never
+changes it, and widening it is the second answer to a frame nothing matches —
+the first being to teach that condition.
+
+When a region does match nothing, the reason says so in numbers: how far the
+colour sits from the water references, from the cover ones, and what the
+tolerance is. The three figures tell you which of the two answers you need. The card checks any new model against the frame it was
 learned from, so a reference that cannot classify its own calibration image is
 reported rather than silently stored.
 

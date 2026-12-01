@@ -274,6 +274,7 @@ async def test_an_unloaded_entry_is_named(hass, entry, blank_entry, snapshot, ha
         {"type": "pool_cover/set_tolerance", "tolerance": 0.06},
         {"type": "pool_cover/learn", "point": [0.5, 0.5]},
         {"type": "pool_cover/explain", "point": [0.5, 0.5]},
+        {"type": "pool_cover/forget_colours"},
     ],
 )
 async def test_every_command_handles_a_stale_entry(client, payload):
@@ -351,8 +352,13 @@ async def test_manual_captures_push_the_state_out_of_unknown(client, entry, hass
     assert msg["result"]["deployed"] is True
 
 
-async def test_a_learned_tolerance_stays_readable(client, entry, hass):
-    """The stored tolerance is rounded, not a raw float tail."""
+async def test_learning_leaves_the_tolerance_alone(client, entry, hass):
+    """Samples are stored; the tolerance stays the user's own setting.
+
+    Deriving it from the last click narrowed it a little every time, until
+    nothing matched any more.
+    """
+    before = entry.runtime_data.tolerance
     msg = await _ask(
         client,
         {
@@ -363,8 +369,44 @@ async def test_a_learned_tolerance_stays_readable(client, entry, hass):
         },
     )
     await hass.async_block_till_done()
-    assert msg["result"]["stored"] is True
 
-    stored = entry.options["tolerance"]
-    assert stored == round(stored, 3)
-    assert len(str(stored).split(".")[-1]) <= 3
+    assert msg["result"]["stored"] is True
+    assert msg["result"]["suggested_tolerance"] is not None
+    assert entry.runtime_data.tolerance == before
+
+
+async def test_describe_counts_the_reference_colours(client, entry):
+    """The card shows how much the detector has been taught."""
+    msg = await _ask(client, {"type": "pool_cover/describe", "entry_id": entry.entry_id})
+    assert msg["result"]["samples"] == {"water": 1, "cover": 1}
+
+
+async def test_forget_colours(client, entry, hass):
+    """Starting over drops the references but keeps the pool outline."""
+    msg = await _ask(client, {"type": "pool_cover/forget_colours", "entry_id": entry.entry_id})
+    await hass.async_block_till_done()
+    assert msg["success"]
+    assert entry.options["model"] is None
+    assert entry.options["regions"]
+
+    after = await _ask(client, {"type": "pool_cover/describe", "entry_id": entry.entry_id})
+    assert after["result"]["samples"] is None
+    assert after["result"]["detection"]["reason"] == "not calibrated"
+
+
+async def test_samples_accumulate_across_clicks(client, entry, hass):
+    """A second click teaches another condition instead of forgetting the first."""
+    for _ in range(2):
+        msg = await _ask(
+            client,
+            {
+                "type": "pool_cover/learn",
+                "entry_id": entry.entry_id,
+                "point": [0.75, 0.5],
+                "radius": 0.03,
+            },
+        )
+        await hass.async_block_till_done()
+        assert msg["success"]
+
+    assert msg["result"]["samples"] == {"water": 3, "cover": 3}

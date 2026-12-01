@@ -45,6 +45,8 @@ from .const import (
     DEFAULT_SAMPLE_RADIUS,
     DEFAULT_SCORE_HIGH,
     DEFAULT_SCORE_LOW,
+    MAX_REJECT_DISTANCE,
+    MIN_REJECT_DISTANCE,
     ROLE_WATER,
     ROLES,
 )
@@ -102,78 +104,107 @@ class Roi:
 
 @dataclass(frozen=True)
 class ColourModel:
-    """The two reference colours the detector tells apart."""
+    """The reference colours the detector tells apart.
 
-    water: Point
-    cover: Point
+    Each surface is described by a *set* of samples rather than a single
+    centroid: water looks different at dawn, under a grey sky, in full sun and
+    under the camera spotlight, and one point cannot stand for all of them.  A
+    pixel belongs to the surface whose nearest sample is nearest, and every new
+    calibration click adds to the set instead of replacing it.
+    """
+
+    water: tuple[Point, ...]
+    cover: tuple[Point, ...]
     reject_distance: float = DEFAULT_REJECT_DISTANCE
 
     def __post_init__(self) -> None:
-        """Validate that the two references are actually distinguishable."""
+        """Validate that the two sets are usable and distinguishable."""
         if self.reject_distance <= 0.0:
             raise DetectorError("reject_distance must be positive")
+        if not self.water or not self.cover:
+            raise DetectorError("both surfaces need at least one sample")
         if self.separation <= 0.0:
             raise DetectorError("the water and cover references are identical")
 
     @property
     def separation(self) -> float:
-        """Distance between the two references in the chromaticity plane."""
-        return float(np.linalg.norm(np.array(self.water) - np.array(self.cover)))
+        """Smallest distance between a water sample and a cover sample."""
+        water = np.asarray(self.water)[:, None, :]
+        cover = np.asarray(self.cover)[None, :, :]
+        return float(np.linalg.norm(water - cover, axis=2).min())
+
+    def distances(self, chroma: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Return the distance of each pixel to the nearest sample of each set."""
+
+        def nearest(samples: tuple[Point, ...]) -> np.ndarray:
+            points = np.asarray(samples)[None, :, :]
+            return np.linalg.norm(chroma[:, None, :] - points, axis=2).min(axis=1)
+
+        return nearest(self.water), nearest(self.cover)
 
     def classify(self, chroma: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Return the ``(is_cover, accepted)`` masks for ``(n, 2)`` chromaticities."""
-        to_water = np.linalg.norm(chroma - np.array(self.water), axis=1)
-        to_cover = np.linalg.norm(chroma - np.array(self.cover), axis=1)
+        to_water, to_cover = self.distances(chroma)
         accepted = np.minimum(to_water, to_cover) <= self.reject_distance
         return to_cover < to_water, accepted
-
-    def as_dict(self) -> dict[str, Any]:
-        """Return a JSON serialisable representation."""
-        return {
-            "water": list(self.water),
-            "cover": list(self.cover),
-            "reject_distance": self.reject_distance,
-        }
-
-    @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> ColourModel:
-        """Build a model from its JSON representation."""
-        return cls(
-            water=(float(data["water"][0]), float(data["water"][1])),
-            cover=(float(data["cover"][0]), float(data["cover"][1])),
-            reject_distance=float(data.get("reject_distance", DEFAULT_REJECT_DISTANCE)),
-        )
 
     @classmethod
     def from_samples(
         cls,
         water: np.ndarray,
         cover: np.ndarray,
-        percentile: float = 97.5,
+        reject_distance: float = DEFAULT_REJECT_DISTANCE,
     ) -> ColourModel:
-        """Learn both references from labelled chromaticity samples.
+        """Build a one-sample-per-surface model from labelled chromaticities.
 
-        The centroids are medians rather than means, so that a few stray pixels
-        -- the metal end caps of the roller, a leaf -- do not drag a reference
-        away from the surface it is meant to describe.  The rejection radius is
-        taken from the spread of the samples themselves.
+        Medians rather than means, so that a few stray pixels -- the metal end
+        caps of the roller, a leaf -- do not drag a reference away from the
+        surface it is meant to describe.
         """
         if len(water) == 0 or len(cover) == 0:
             raise DetectorError("both a water and a cover sample are required")
         water_c = np.median(water, axis=0)
         cover_c = np.median(cover, axis=0)
-        spread = max(
-            float(np.percentile(np.linalg.norm(water - water_c, axis=1), percentile)),
-            float(np.percentile(np.linalg.norm(cover - cover_c, axis=1), percentile)),
-        )
-        # A radius wider than the gap between the two references rejects
-        # nothing at all, so cap it there: beyond that point the samples are
-        # telling us their own spread is noise, not a usable tolerance.
-        separation = float(np.linalg.norm(water_c - cover_c))
         return cls(
-            water=(float(water_c[0]), float(water_c[1])),
-            cover=(float(cover_c[0]), float(cover_c[1])),
-            reject_distance=max(min(spread, separation), 1e-3),
+            water=((float(water_c[0]), float(water_c[1])),),
+            cover=((float(cover_c[0]), float(cover_c[1])),),
+            reject_distance=reject_distance,
+        )
+
+    def with_samples(
+        self,
+        water: Point | None = None,
+        cover: Point | None = None,
+    ) -> ColourModel:
+        """Return a copy carrying one more sample of each surface given."""
+        return ColourModel(
+            water=(*self.water, water) if water else self.water,
+            cover=(*self.cover, cover) if cover else self.cover,
+            reject_distance=self.reject_distance,
+        )
+
+    def as_dict(self) -> dict[str, Any]:
+        """Return a JSON serialisable representation."""
+        return {
+            "water": [list(point) for point in self.water],
+            "cover": [list(point) for point in self.cover],
+            "reject_distance": self.reject_distance,
+        }
+
+    @staticmethod
+    def _points(value: Any) -> tuple[Point, ...]:
+        """Read one point or a list of them, so older models still load."""
+        if value and not isinstance(value[0], (list, tuple)):
+            value = [value]
+        return tuple((float(x), float(y)) for x, y in value)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> ColourModel:
+        """Build a model from its JSON representation."""
+        return cls(
+            water=cls._points(data["water"]),
+            cover=cls._points(data["cover"]),
+            reject_distance=float(data.get("reject_distance", DEFAULT_REJECT_DISTANCE)),
         )
 
 
@@ -188,6 +219,8 @@ class DetectorConfig:
     min_valid_ratio: float = DEFAULT_MIN_VALID_RATIO
     max_rejected_ratio: float = DEFAULT_MAX_REJECTED_RATIO
     min_pixels: int = DEFAULT_MIN_PIXELS
+    tolerance_hint: float = DEFAULT_REJECT_DISTANCE
+    """Radius to give a model built from scratch, from the stored options."""
 
     def __post_init__(self) -> None:
         """Validate the region set and the luminance band."""
@@ -235,6 +268,8 @@ class RoiResult:
     valid_pixels: int
     accepted_pixels: int
     cover_ratio: float
+    to_water: float = 0.0
+    to_cover: float = 0.0
 
     @property
     def valid_ratio(self) -> float:
@@ -258,6 +293,8 @@ class RoiResult:
             "valid_ratio": round(self.valid_ratio, 4),
             "rejected_ratio": round(self.rejected_ratio, 4),
             "cover_ratio": round(self.cover_ratio, 4),
+            "to_water": round(self.to_water, 4),
+            "to_cover": round(self.to_cover, 4),
         }
 
 
@@ -320,10 +357,21 @@ def analyse_roi(rgb: np.ndarray, roi: Roi, config: DetectorConfig) -> RoiResult:
     if len(valid) == 0:
         return RoiResult(roi.name, roi.role, total, 0, 0, 0.0)
 
-    is_cover, accepted = config.model.classify(chromaticity(valid))
+    chroma = chromaticity(valid)
+    to_water, to_cover = config.model.distances(chroma)
+    is_cover, accepted = config.model.classify(chroma)
     kept = int(accepted.sum())
     ratio = float(is_cover[accepted].mean()) if kept else 0.0
-    return RoiResult(roi.name, roi.role, total, len(valid), kept, ratio)
+    return RoiResult(
+        roi.name,
+        roi.role,
+        total,
+        len(valid),
+        kept,
+        ratio,
+        float(np.median(to_water)),
+        float(np.median(to_cover)),
+    )
 
 
 def analyse(frame: bytes | Image.Image | np.ndarray, config: DetectorConfig) -> Detection:
@@ -339,15 +387,27 @@ def analyse(frame: bytes | Image.Image | np.ndarray, config: DetectorConfig) -> 
     rgb = decode(frame)
     regions = tuple(analyse_roi(rgb, roi, config) for roi in config.of_role(ROLE_WATER))
 
-    degraded = [
-        region.name
-        for region in regions
-        if region.pixels < config.min_pixels
-        or region.valid_ratio < config.min_valid_ratio
-        or region.rejected_ratio > config.max_rejected_ratio
-    ]
-    if degraded:
-        return Detection(0.0, None, f"unusable regions: {', '.join(degraded)}", regions)
+    for region in regions:
+        if region.pixels < config.min_pixels:
+            return Detection(0.0, None, f"{region.name}: too small to measure", regions)
+        if region.valid_ratio < config.min_valid_ratio:
+            return Detection(
+                0.0,
+                None,
+                f"{region.name}: too dark or too washed out to read",
+                regions,
+            )
+        if region.rejected_ratio > config.max_rejected_ratio:
+            # The colours moved away from everything that was taught: say how
+            # far, so the fix is obvious -- add a sample, or widen tolerance.
+            return Detection(
+                0.0,
+                None,
+                f"{region.name}: colour matches neither reference "
+                f"({region.to_water:.3f} from water, {region.to_cover:.3f} from cover, "
+                f"tolerance {config.model.reject_distance:.3f})",
+                regions,
+            )
 
     score = float(np.mean([region.cover_ratio for region in regions]))
     return Detection(score, score >= 0.5, "ok", regions)
@@ -433,6 +493,7 @@ class LearnResult:
     acceptable: bool
     message: str
     check_score: float | None = None
+    suggested_tolerance: float | None = None
 
     def as_dict(self) -> dict[str, Any]:
         """Return a JSON serialisable representation."""
@@ -444,6 +505,14 @@ class LearnResult:
             "acceptable": self.acceptable,
             "message": self.message,
             "check_score": None if self.check_score is None else round(self.check_score, 4),
+            "suggested_tolerance": (
+                None if self.suggested_tolerance is None else round(self.suggested_tolerance, 3)
+            ),
+            "samples": (
+                None
+                if self.model is None
+                else {"water": len(self.model.water), "cover": len(self.model.cover)}
+            ),
         }
 
 
@@ -513,16 +582,21 @@ def learn_from_click(
     config: DetectorConfig,
     radius: float = DEFAULT_SAMPLE_RADIUS,
 ) -> LearnResult:
-    """Learn a reference colour from a single click on the cover.
+    """Add a reference colour from a single click on the cover.
 
     The click carries its own label.  Landing inside a water region means the
     cover is lying on the water; landing outside means it is stored away -- and
     in that second case the water region of this very frame is bare water, so
-    both references are learned at once, the water one from tens of thousands
-    of pixels rather than from a disc.
+    both surfaces are sampled at once, the water one from tens of thousands of
+    pixels rather than from a disc.
 
-    The result is then checked against the frame it came from, which is the
-    one frame whose answer is known: a model that cannot classify its own
+    Samples accumulate.  Water at dawn, water under a grey sky and water lit by
+    the spotlight are three different colours, and a model holding all three
+    recognises the pool in all three conditions; a model rebuilt from the last
+    click only ever knows the last one.
+
+    The result is checked against the frame it came from, which is the one
+    frame whose answer is known: a model that cannot classify its own
     calibration image is reported as unacceptable rather than stored.
     """
     rgb = decode(frame)
@@ -536,8 +610,6 @@ def learn_from_click(
             f"region {region.name}",
         )
         water = None
-        if config.model is not None:
-            water = Sample(config.model.water, 0, config.model.reject_distance, "previous model")
     else:
         cover = summarise(
             pixels_within_band(rgb, disc_mask(width, height, point, radius), config),
@@ -551,14 +623,14 @@ def learn_from_click(
 
     if cover is None:
         return LearnResult(
-            None,
+            config.model,
             water,
             None,
             on_water,
             False,
             "nothing usable under the click: too dark or burnt out",
         )
-    if water is None:
+    if water is None and config.model is None:
         return LearnResult(
             None,
             None,
@@ -569,22 +641,22 @@ def learn_from_click(
             "which also samples the bare water",
         )
 
-    separation = float(np.linalg.norm(np.array(water.chroma) - np.array(cover.chroma)))
-    if separation <= 0.0:
-        return LearnResult(
-            None,
-            water,
-            cover,
-            on_water,
-            False,
-            "the sampled colour is indistinguishable from the water reference",
-        )
+    try:
+        if config.model is None:
+            model = ColourModel(
+                water=(water.chroma,),
+                cover=(cover.chroma,),
+                reject_distance=config.tolerance_hint,
+            )
+        else:
+            model = config.model.with_samples(
+                water=water.chroma if water else None,
+                cover=cover.chroma,
+            )
+    except DetectorError as err:
+        return LearnResult(config.model, water, cover, on_water, False, str(err))
 
-    model = ColourModel(
-        water=water.chroma,
-        cover=cover.chroma,
-        reject_distance=max(min(max(water.spread, cover.spread), separation), 1e-3),
-    )
+    suggested = min(max(model.separation / 2, MIN_REJECT_DISTANCE), MAX_REJECT_DISTANCE)
     detection = analyse(rgb, replace(config, model=model))
 
     if detection.deployed is None:
@@ -596,6 +668,7 @@ def learn_from_click(
             False,
             f"the model does not hold on its own calibration frame: {detection.reason}",
             detection.score,
+            suggested,
         )
     decisive = (
         detection.score >= DEFAULT_SCORE_HIGH if on_water else detection.score <= DEFAULT_SCORE_LOW
@@ -611,15 +684,18 @@ def learn_from_click(
             f"the pool should read {expected} on this frame, but it scores "
             f"{detection.score:.2f}: pick a spot more representative of the cover",
             detection.score,
+            suggested,
         )
 
-    message = "ok"
+    counts = f"{len(model.water)} water, {len(model.cover)} cover"
+    message = f"ok — {counts} samples"
     if not on_water:
         message = (
-            "cover sampled away from the water: good enough to start with, but a "
-            "rolled up cover is not lit like a flat one, so click again once it covers the pool"
+            f"{counts} samples. The cover was sampled away from the water: good "
+            "enough to start with, but a rolled up cover is not lit like a flat "
+            "one, so click again once it covers the pool"
         )
-    return LearnResult(model, water, cover, on_water, True, message, detection.score)
+    return LearnResult(model, water, cover, on_water, True, message, detection.score, suggested)
 
 
 def explain(
@@ -641,9 +717,8 @@ def explain(
     if sample is None:
         raise DetectorError("nothing usable under the click: too dark or burnt out")
 
-    chroma = np.array(sample.chroma)
-    to_water = float(np.linalg.norm(chroma - np.array(config.model.water)))
-    to_cover = float(np.linalg.norm(chroma - np.array(config.model.cover)))
+    water, cover = config.model.distances(np.array([sample.chroma]))
+    to_water, to_cover = float(water[0]), float(cover[0])
     if min(to_water, to_cover) > config.model.reject_distance:
         verdict = "rejected"
     else:

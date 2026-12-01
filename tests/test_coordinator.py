@@ -41,7 +41,7 @@ async def test_tolerance_overrides_the_stored_model(hass, entry):
     hass.config_entries.async_update_entry(entry, options={**entry.options, CONF_TOLERANCE: 0.11})
     config = make(hass, entry).detector_config()
     assert config.model.reject_distance == pytest.approx(0.11)
-    assert config.model.water == tuple(MODEL["water"])
+    assert config.model.water == ((MODEL["water"][0], MODEL["water"][1]),)
 
 
 async def test_a_broken_configuration_is_ignored(hass, entry, caplog):

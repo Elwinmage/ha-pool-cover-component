@@ -38,7 +38,7 @@ def chroma_of(colour) -> tuple[float, float]:
 
 def model_for(cover=COVER, reject=0.06) -> ColourModel:
     """Build a model telling water apart from the given cover colour."""
-    return ColourModel(water=chroma_of(WATER), cover=chroma_of(cover), reject_distance=reject)
+    return ColourModel(water=(chroma_of(WATER),), cover=(chroma_of(cover),), reject_distance=reject)
 
 
 def frame(pool_colour, size=(120, 200)):
@@ -93,7 +93,7 @@ def test_dark_frame_is_rejected(config):
     """A frame below the luminance floor leaves no usable pixel."""
     result = analyse(frame(DARK), config)
     assert result.deployed is None
-    assert "unusable" in result.reason
+    assert "too dark" in result.reason
     assert result.regions[0].rejected_ratio == 1.0
     assert result.regions[0].valid_ratio == 0.0
 
@@ -102,6 +102,7 @@ def test_unmatched_colour_is_rejected(config):
     """A pool full of something matching neither reference decides nothing."""
     result = analyse(frame(DECK), config)
     assert result.deployed is None
+    assert "matches neither reference" in result.reason
     assert result.regions[0].rejected_ratio == 1.0
     assert result.regions[0].cover_ratio == 0.0
 
@@ -110,7 +111,9 @@ def test_tiny_region_is_reported():
     """A region too small to hold statistics is refused, not trusted."""
     tiny = Roi("tiny", "water", ((0.0, 0.0), (0.01, 0.0), (0.01, 0.01)))
     config = DetectorConfig(rois=(tiny,), model=model_for())
-    assert analyse(frame(WATER), config).deployed is None
+    result = analyse(frame(WATER), config)
+    assert result.deployed is None
+    assert "too small" in result.reason
 
 
 def test_decode_accepts_bytes_and_pil():
@@ -145,9 +148,11 @@ def test_invalid_roi(kwargs):
 def test_invalid_model():
     """A model needs a positive radius and two distinguishable references."""
     with pytest.raises(DetectorError):
-        ColourModel(water=(0.3, 0.3), cover=(0.2, 0.3), reject_distance=0.0)
+        ColourModel(water=((0.3, 0.3),), cover=((0.2, 0.3),), reject_distance=0.0)
     with pytest.raises(DetectorError):
-        ColourModel(water=(0.3, 0.3), cover=(0.3, 0.3))
+        ColourModel(water=((0.3, 0.3),), cover=((0.3, 0.3),))
+    with pytest.raises(DetectorError):
+        ColourModel(water=(), cover=((0.3, 0.3),))
 
 
 def test_invalid_configuration():
@@ -164,9 +169,9 @@ def test_model_learned_from_samples():
     cover = np.tile(np.array(chroma_of(COVER)), (100, 1))
     water[0] = (0.9, 0.05)  # a stray pixel must not drag the centroid
     model = ColourModel.from_samples(water, cover)
-    assert model.water == pytest.approx(chroma_of(WATER), abs=1e-6)
-    assert model.cover == pytest.approx(chroma_of(COVER), abs=1e-6)
-    assert 0.0 < model.reject_distance <= model.separation
+    assert model.water[0] == pytest.approx(chroma_of(WATER), abs=1e-6)
+    assert model.cover[0] == pytest.approx(chroma_of(COVER), abs=1e-6)
+    assert model.separation > 0.0
 
 
 def test_model_needs_both_samples():
@@ -204,3 +209,28 @@ def test_annotate_returns_an_image(config):
 def test_annotate_handles_an_unlit_region(config):
     """A region with no usable pixel must not break the overlay."""
     assert annotate(frame(DARK), config, analyse(frame(DARK), config)) is not None
+
+
+def test_several_samples_cover_several_conditions():
+    """One sample per surface cannot span dawn, daylight and spotlight.
+
+    This is the failure the multi-sample model exists for: a pool taught at
+    night is unrecognisable in the morning until the morning is taught too.
+    """
+    morning_water = (90, 110, 70)  # greener, as the pool reads at dawn
+    night = model_for()
+    assert analyse(frame(morning_water), DetectorConfig(rois=(POOL,), model=night)).deployed is None
+
+    taught = night.with_samples(water=chroma_of(morning_water))
+    result = analyse(frame(morning_water), DetectorConfig(rois=(POOL,), model=taught))
+    assert result.deployed is False
+    assert result.reason == "ok"
+    # The night reference still works; samples add up, they do not replace.
+    assert analyse(frame(WATER), DetectorConfig(rois=(POOL,), model=taught)).deployed is False
+
+
+def test_a_refusal_says_how_far_off_the_colour_is():
+    """The reason carries the numbers needed to fix it."""
+    config = DetectorConfig(rois=(POOL,), model=model_for())
+    reason = analyse(frame((90, 110, 70)), config).reason
+    assert "from water" in reason and "from cover" in reason and "tolerance" in reason

@@ -123,7 +123,7 @@ class PoolCoverCoordinator(DataUpdateCoordinator[CoverStatus]):
         if not regions:
             return None
 
-        payload: dict[str, Any] = {"rois": regions}
+        payload: dict[str, Any] = {"rois": regions, "tolerance_hint": self.tolerance}
         model = self.option(CONF_MODEL, None)
         if model:
             # The tolerance is owned by the options, not by the stored model,

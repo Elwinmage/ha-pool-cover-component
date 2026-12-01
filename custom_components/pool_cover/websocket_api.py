@@ -55,6 +55,7 @@ def async_register_websocket_api(hass: HomeAssistant) -> None:
         ws_set_tolerance,
         ws_learn,
         ws_explain,
+        ws_forget_colours,
     ):
         websocket_api.async_register_command(hass, command)
 
@@ -102,6 +103,17 @@ async def _guarded(
         _LOGGER.exception("pool_cover command %s failed", msg["type"])
         connection.send_error(msg["id"], "failed", f"{type(err).__name__}: {err}")
     return None
+
+
+def _sample_counts(model: dict[str, Any] | None) -> dict[str, int] | None:
+    """Return how many reference colours each surface holds."""
+    if not model:
+        return None
+
+    def count(value: Any) -> int:
+        return 1 if value and not isinstance(value[0], (list, tuple)) else len(value)
+
+    return {"water": count(model["water"]), "cover": count(model["cover"])}
 
 
 def _debug_camera(hass: HomeAssistant, entry_id: str, key: str) -> str | None:
@@ -158,6 +170,7 @@ async def ws_describe(
             "has_frame": coordinator.last_frame is not None,
             "regions": coordinator.option(CONF_REGIONS, []),
             "model": coordinator.option(CONF_MODEL, None),
+            "samples": _sample_counts(coordinator.option(CONF_MODEL, None)),
             "tolerance": coordinator.tolerance,
             "tolerance_range": [MIN_REJECT_DISTANCE, MAX_REJECT_DISTANCE],
             "detection": None if status is None else status.detection.as_dict(),
@@ -284,12 +297,9 @@ async def ws_learn(
         result = await coordinator.async_learn(msg["point"], msg.get("radius"))
         stored = False
         if msg["apply"] and result.acceptable and result.model is not None:
-            model = result.model.as_dict()
-            # A learned radius comes out with a float's full tail; three
-            # decimals is finer than the measurement is meaningful anyway.
-            await coordinator.async_store(
-                **{CONF_MODEL: model, CONF_TOLERANCE: round(model["reject_distance"], 3)}
-            )
+            # Only the samples are stored. The tolerance stays the user's,
+            # because deriving it from the last click narrows it every time.
+            await coordinator.async_store(**{CONF_MODEL: result.model.as_dict()})
             stored = True
         connection.send_result(msg["id"], {**result.as_dict(), "stored": stored})
 
@@ -317,5 +327,28 @@ async def ws_explain(
     async def run() -> None:
         report = await coordinator.async_explain(msg["point"], msg.get("radius"))
         connection.send_result(msg["id"], report.as_dict())
+
+    await _guarded(connection, msg, run)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/forget_colours",
+        vol.Required("entry_id"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_forget_colours(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Drop every learned reference colour, keeping the pool outline."""
+    if (coordinator := _coordinator(hass, connection, msg)) is None:
+        return
+
+    async def run() -> None:
+        await coordinator.async_store(**{CONF_MODEL: None})
+        connection.send_result(msg["id"], {"model": None})
 
     await _guarded(connection, msg, run)

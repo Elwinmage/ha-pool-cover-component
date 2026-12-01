@@ -66,7 +66,7 @@ def fixture_blank():
 @pytest.fixture(name="calibrated")
 def fixture_calibrated():
     """Return a configuration that already knows both colours."""
-    model = ColourModel(water=chroma_of(WATER), cover=chroma_of(COVER), reject_distance=0.06)
+    model = ColourModel(water=(chroma_of(WATER),), cover=(chroma_of(COVER),), reject_distance=0.06)
     return DetectorConfig(rois=(POOL,), model=model)
 
 
@@ -91,7 +91,8 @@ def test_click_outside_learns_both_references(blank):
     assert result.water.pixels > 10 * result.cover.pixels
     assert "click again once it covers the pool" in result.message
     # The stored model keeps full precision; only the displayed samples are rounded.
-    assert result.as_dict()["model"]["water"] == list(result.model.water)
+    assert result.as_dict()["samples"] == {"water": 1, "cover": 1}
+    assert result.suggested_tolerance > 0
 
 
 def test_click_inside_learns_the_cover_on_the_water(calibrated):
@@ -99,9 +100,10 @@ def test_click_inside_learns_the_cover_on_the_water(calibrated):
     result = learn_from_click(frame(COVER), IN_POOL, calibrated, radius=RADIUS)
     assert result.acceptable is True
     assert result.cover_on_water is True
-    assert result.message == "ok"
-    assert result.water.origin == "previous model"
+    assert result.water is None
     assert result.cover.origin == "region pool"
+    # The click adds to what was already taught rather than replacing it.
+    assert result.as_dict()["samples"] == {"water": 1, "cover": 2}
 
 
 def test_click_inside_needs_a_water_reference_first(blank):
@@ -123,7 +125,7 @@ def test_click_on_the_water_itself_is_refused(calibrated):
     """Clicking bare water as if it were the cover is caught immediately."""
     result = learn_from_click(frame(WATER), IN_POOL, calibrated, radius=RADIUS)
     assert result.acceptable is False
-    assert "indistinguishable" in result.message
+    assert "identical" in result.message
 
 
 def test_model_is_checked_against_its_own_frame(blank):
