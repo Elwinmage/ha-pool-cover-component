@@ -8,7 +8,7 @@
  * what comes back.
  */
 
-const CARD_VERSION = "0.8.0";
+const CARD_VERSION = "0.8.1";
 
 const MODES = [
   { id: "view", label: "View", hint: "The analysed frame: cover in magenta, water in green, rejected pixels in orange." },
@@ -441,6 +441,7 @@ class PoolCoverCard extends HTMLElement {
     }
     select.addEventListener("change", () => {
       this._coverType = select.value;
+      this._render();
     });
     label.appendChild(select);
     host.appendChild(label);
@@ -516,11 +517,26 @@ class PoolCoverCard extends HTMLElement {
   }
 
   _renderActions(host) {
-    host.innerHTML = "";
     if (this._mode === "colour") {
+      // Home Assistant pushes a new hass object on every state change, and
+      // each one renders the card: rebuilding the cover type <select> then
+      // would close it under the user's pointer. Rebuild only when what it
+      // shows has changed.
+      const info = this._info || {};
+      const signature = JSON.stringify([
+        this._busy,
+        this._selectedCoverType(),
+        info.cover_types,
+        info.samples,
+      ]);
+      if (host.dataset.signature === signature) return;
+      host.innerHTML = "";
+      host.dataset.signature = signature;
       this._renderReferences(host);
       return;
     }
+    host.innerHTML = "";
+    delete host.dataset.signature;
     if (this._mode !== "region") return;
     const add = (label, handler, disabled) => {
       const button = document.createElement("button");
