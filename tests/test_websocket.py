@@ -378,7 +378,7 @@ async def test_learning_leaves_the_tolerance_alone(client, entry, hass):
 async def test_describe_counts_the_reference_colours(client, entry):
     """The card shows how much the detector has been taught."""
     msg = await _ask(client, {"type": "pool_cover/describe", "entry_id": entry.entry_id})
-    assert msg["result"]["samples"] == {"water": 1, "cover": 1}
+    assert msg["result"]["samples"] == {"water": 1, "cover": 1, "types": {"other": 1}}
 
 
 async def test_forget_colours(client, entry, hass):
@@ -409,4 +409,4 @@ async def test_samples_accumulate_across_clicks(client, entry, hass):
         await hass.async_block_till_done()
         assert msg["success"]
 
-    assert msg["result"]["samples"] == {"water": 3, "cover": 3}
+    assert msg["result"]["samples"] == {"water": 3, "cover": 3, "types": {"other": 3}}

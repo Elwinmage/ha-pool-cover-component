@@ -131,12 +131,13 @@ Assistant neu, dann **Einstellungen → Geräte & Dienste → Integration hinzuf
 Detection**, und wählen Sie die Kamera, die den Pool sieht. Die Karte wird von der
 Integration selbst ausgeliefert, es ist also keine Ressource von Hand hinzuzufügen.
 
-Jede überwachte Kamera erhält sechs Entitäten:
+Jede überwachte Kamera erhält sieben Entitäten:
 
 | Entität | was sie ist |
 |---|---|
 | `binary_sensor` *Cover deployed* | an, wenn die Abdeckung über dem Wasser liegt, `unknown`, solange unentschieden |
 | `sensor` *Cover score* | Anteil der Beckenoberfläche, der zur Farbe der Abdeckung passt |
+| `sensor` *Cover type* | welche Abdeckung auf dem Wasser liegt — `shutter`, `bubble`, `winter` oder `other` — leer, solange das Becken offen ist |
 | `sensor` *Detection reason* | warum das letzte Bild entschieden wurde, oder warum nicht |
 | `number` *Colour tolerance* | der akzeptierte Abstand zu einer Referenzfarbe |
 | `camera` *Analysed frame* | das Bild, mit dem der Detektor gearbeitet hat, nachts vom Scheinwerfer beleuchtet |
@@ -208,6 +209,122 @@ Speichern aus der Karte — ein Bereich, eine Farbe, eine Toleranz — wird an O
 statt die Integration neu zu laden. Ein Neuladen würde den
 Koordinator neu aufbauen, das Bild verwerfen, an dem gerade gearbeitet wird, und den Scheinwerfer
 im nächsten Zyklus erneut auslösen, einmal je gespeichertem Klick.
+
+## Tutorial: ein Becken, zwei Abdeckungen
+
+Ein Becken, das auf zwei Arten geschlossen wird: mit einer weißen
+Lamellenabdeckung auf ihrer Rolle und, in der Saison, mit einer blauen
+Luftpolsterfolie auf dem Wasser. Die drei Fotos sind erfundene Szenen desselben
+Beckens in seinen drei Zuständen:
+
+| offenes Wasser | Lamellen geschlossen | Luftpolsterfolie |
+|---|---|---|
+| <img src="../images/tutorial/photo_open.webp" alt="Das offene Becken, Lamellen aufgerollt" width="280"> | <img src="../images/tutorial/photo_shutter.webp" alt="Das Becken unter der weißen Lamellenabdeckung" width="280"> | <img src="../images/tutorial/photo_bubble.webp" alt="Das Becken unter der blauen Luftpolsterfolie" width="280"> |
+
+Jeder Screenshot unten ist die echte Karte, auf diesen Fotos ausgeführt, mit
+dem echten Detektor dahinter: Zustände, Werte und Meldungen sind das, was die
+Integration berechnet. `tools/tutorial_shots.py` erzeugt sie neu.
+
+### 1. Das Wasser umranden
+
+*Measure now* gibt der Karte ein Bild zum Anklicken. Im Modus *Pool area* die
+Ecken des Wassers anklicken — hier sechs Punkte, mit Abstand zum Beckenrand —
+dann *Close the area*.
+
+<p align="center"><img src="../images/tutorial/01_pool_area.webp" alt="Umranden des Wassers im Modus Pool area" width="560"></p>
+
+### 2. Die aufgerollte Abdeckung anklicken
+
+Im Modus *Reference colour* unter *Cover clicked* **Slatted shutter** wählen,
+dann die auf ihrer Rolle aufgewickelte Abdeckung anklicken, außerhalb der
+Fläche. Ein Klick lernt zwei Farben: die der Lamellen, aus einer Scheibe um den
+Klick, und die des freien Wassers, aus der ganzen Fläche. Die Farbe der
+Lamellen wird als vorläufig markiert — aufgerollt ist sie anders beleuchtet als
+flach — aber das Becken liest sich bereits als *Stored*.
+
+<p align="center"><img src="../images/tutorial/02_colour_stored.webp" alt="Klick auf die aufgerollte Lamellenabdeckung" width="560"></p>
+
+### 3. Die Abdeckung auf dem Wasser anklicken
+
+Sobald die Lamellen geschlossen sind, erneut klicken, diesmal innerhalb der
+Fläche, weiterhin als *Slatted shutter*. Das ist die Referenz, die zählt: über
+die ganze Fläche gelernt, so beleuchtet, wie der Detektor sie sehen wird. Das
+Becken liest sich als *Deployed — Slatted shutter*, 100 %.
+
+<p align="center"><img src="../images/tutorial/03_colour_shutter.webp" alt="Klick auf die geschlossene Lamellenabdeckung" width="560"></p>
+
+### 4. Eine nie gelernte Abdeckung
+
+Die Luftpolsterfolie kommt aufs Wasser. Ihr tiefes Blau ist weder das Wasser
+noch die weißen Lamellen: 73 % der Fläche passen zu keiner Referenz, und die
+Karte antwortet *Unknown*, statt zu raten. Im Modus *View* erscheinen die
+verworfenen Pixel als stumpfes Orange auf dem dunklen Blau; *Detection reason*
+nennt die Abstände.
+
+<p align="center"><img src="../images/tutorial/04_bubble_unknown.webp" alt="Die noch nicht gelernte Luftpolsterfolie liest sich als Unknown" width="560"></p>
+
+### 5. Die Luftpolsterfolie lernen
+
+Zurück in *Reference colour* **Bubble cover** wählen und sie auf dem Wasser
+anklicken. Sie kommt als zweite Art von Abdeckung hinzu: *1 water, 2 slatted
+shutter, 1 bubble cover*. Eine Farbe, die den Referenzen einer anderen Art zu
+nahe ist, um sie zu unterscheiden, wird mit Begründung abgelehnt statt
+gespeichert.
+
+<p align="center"><img src="../images/tutorial/05_colour_bubble.webp" alt="Die Luftpolsterfolie als zweite Art gelernt" width="560"></p>
+
+### 6. Die drei Zustände prüfen
+
+Im Modus *View* sind Abdeckungspixel magenta und Wasserpixel grün. Jedes
+Abdeckungspixel stimmt außerdem für die Art seiner nächsten Referenz, und die
+Mehrheit benennt die Abdeckung:
+
+| offenes Wasser | Lamellen | Luftpolsterfolie |
+|---|---|---|
+| <img src="../images/tutorial/06_view_open.webp" alt="Offenes Becken: Stored" width="280"> | <img src="../images/tutorial/06_view_shutter.webp" alt="Lamellen: Deployed, Slatted shutter" width="280"> | <img src="../images/tutorial/06_view_bubble.webp" alt="Luftpolsterfolie: Deployed, Bubble cover" width="280"> |
+| *Stored*, 20 % | *Deployed — Slatted shutter*, 100 % | *Deployed — Bubble cover*, 81 % |
+
+Die Art veröffentlichen der `sensor` *Cover type* und das Attribut
+`cover_type` des Binary Sensors, beide leer, solange das Becken offen ist. Die
+Hausansicht von [ElwinTech](https://elwinmage.github.io/elwintech/de/) liest
+sie, um die richtige Abdeckung über das Becken zu zeichnen.
+
+### 7. Zweifelhaftes sondieren
+
+Im offenen Becken zeigt der tiefe Teil magentafarbene Flecken. *Probe* sagt,
+warum: Dieses dunkle Wasser liegt 0,048 von der Referenz der Luftpolsterfolie
+und 0,073 von der des Wassers entfernt. Bei 20 % der Fläche liest sich das
+Becken noch als *Stored* — die untere Schwelle liegt bei 35 % —, aber das ist
+die Marge, die man im Blick behalten sollte. Schrumpft sie, die Umrandung vom
+tiefen Teil fernhalten oder die aufgerollte Abdeckung erneut auf einem Bild des
+offenen Beckens in diesem Licht anklicken: Das fügt eine Wasserreferenz hinzu.
+
+<p align="center"><img src="../images/tutorial/07_probe_deep_end.webp" alt="Sonde auf dem dunklen Wasser im tiefen Teil" width="560"></p>
+
+### 8. Auch nachts Referenzen aufnehmen
+
+Alles Obige ist Tageslicht. Nach Einbruch der Dunkelheit beleuchtet der
+Scheinwerfer der Kamera das Becken, und die Farben ändern sich mit ihm: Ein
+Scheinwerfer ist selten neutral weiß, das Wasser nimmt seinen Farbton an, weiße
+Lamellen nehmen die Farbe der Lampe an, und eine Luftpolsterfolie im Spot ist
+nicht dieselbe wie in der Sonne. Auch die Abstände zwischen den Referenzen
+verschieben sich. Bei einem Becken mit nur einer Abdeckung hielten
+Tagesreferenzen auch nachts; bei zwei zu unterscheidenden Abdeckungen ist das
+nicht garantiert.
+
+Deshalb jeden Zustand nachts noch einmal lernen, mit denselben Klicks:
+
+1. Becken offen, Abdeckung aufgerollt: *Measure with light* — oder die Karte
+   einfach nach Einbruch der Dunkelheit öffnen, sie nimmt dann selbst ein
+   beleuchtetes Bild auf — und in *Reference colour* die aufgerollte Abdeckung
+   mit ihrer Art anklicken. Eine Nacht-Wasserreferenz wird dabei mitgelernt;
+2. jede Abdeckung auf dem Wasser: *Measure with light*, dann sie auf dem Wasser
+   mit ihrer Art anklicken.
+
+Für das Becken oben sind das insgesamt sechs Klicks, drei bei Tag und drei bei
+Nacht, und ein Modell, das jeden Zustand in beiden Lichtverhältnissen erkennt.
+Das Ergebnis im Modus *View* auf einem beleuchteten Bild prüfen und mit *Probe*
+alles untersuchen, was orange bleibt.
 
 ## Entwicklung
 

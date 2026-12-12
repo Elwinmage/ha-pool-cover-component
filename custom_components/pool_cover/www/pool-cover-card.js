@@ -8,16 +8,24 @@
  * what comes back.
  */
 
-const CARD_VERSION = "0.7.0";
+const CARD_VERSION = "0.8.0";
 
 const MODES = [
   { id: "view", label: "View", hint: "The analysed frame: cover in magenta, water in green, rejected pixels in orange." },
   { id: "region", label: "Pool area", hint: "Click the corners of the water, then close the shape. Stay well inside the pool, away from the coping and from the band where the sky reflects." },
-  { id: "colour", label: "Reference colour", hint: "Click the cover. Inside the pool area means it is lying on the water; outside means it is stored, and the bare water is learned at the same time. Each click adds a reference rather than replacing one, so teach it again whenever the light is different." },
+  { id: "colour", label: "Reference colour", hint: "Pick which cover you click, then click it. Inside the pool area means it is lying on the water; outside means it is stored, and the bare water is learned at the same time. Each click adds a reference rather than replacing one, so teach it again whenever the light is different — at night too." },
   { id: "probe", label: "Probe", hint: "Click anywhere to see how that spot is read and how close the call was." },
 ];
 
 const STATE_LABEL = { true: "Deployed", false: "Stored", null: "Unknown" };
+
+// Kinds of cover the integration knows; the house view draws each one its own way.
+const COVER_TYPE_LABEL = {
+  shutter: "Slatted shutter",
+  bubble: "Bubble cover",
+  winter: "Winter cover",
+  other: "Other cover",
+};
 
 class PoolCoverCard extends HTMLElement {
   constructor() {
@@ -29,6 +37,7 @@ class PoolCoverCard extends HTMLElement {
     this._message = null;
     this._busy = false;
     this._built = false;
+    this._coverType = null;
   }
 
   static getConfigElement() {
@@ -129,7 +138,7 @@ class PoolCoverCard extends HTMLElement {
 
   _learn(point) {
     this._guard(async () => {
-      const result = await this._call("learn", { point });
+      const result = await this._call("learn", { point, cover_type: this._selectedCoverType() });
       this._message = {
         level: result.acceptable ? (result.stored ? "ok" : "warn") : "error",
         text: result.message,
@@ -143,7 +152,11 @@ class PoolCoverCard extends HTMLElement {
       const report = await this._call("explain", { point });
       this._message = {
         level: "ok",
-        text: `${report.verdict} — water ${report.to_water.toFixed(3)}, cover ${report.to_cover.toFixed(3)}`,
+        // The nearest cover is named whatever the verdict: it tells which
+        // reference a doubtful spot is drifting towards.
+        text:
+          `${report.verdict} — water ${report.to_water.toFixed(3)}, cover ${report.to_cover.toFixed(3)}` +
+          (report.cover_type ? ` (${this._typeLabel(report.cover_type).toLowerCase()})` : ""),
         detail: report,
       };
     });
@@ -165,6 +178,19 @@ class PoolCoverCard extends HTMLElement {
       await this._call("set_tolerance", { tolerance: Number(value) });
       this._message = { level: "ok", text: `Tolerance set to ${Number(value).toFixed(3)}.` };
     });
+  }
+
+  _typeLabel(kind) {
+    return COVER_TYPE_LABEL[kind] || kind;
+  }
+
+  _selectedCoverType() {
+    // Defaults to the kind taught last, so a series of clicks on the same
+    // cover in different light needs no re-selection.
+    if (this._coverType) return this._coverType;
+    const types = (this._info && this._info.samples && this._info.samples.types) || {};
+    const known = Object.keys(types).filter((kind) => kind !== "other");
+    return known.length ? known[known.length - 1] : "shutter";
   }
 
   _onImageClick(event) {
@@ -277,6 +303,8 @@ class PoolCoverCard extends HTMLElement {
         .msg.warn { background: #f59e0b22; }
         .msg.error { background: #ef444422; }
         .empty { padding: 18px 4px; color: var(--secondary-text-color); }
+        .kind select { font: inherit; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--divider-color);
+                       background: var(--card-background-color); color: var(--primary-text-color); }
       </style>
       <ha-card>
         <div class="head">
@@ -311,6 +339,7 @@ class PoolCoverCard extends HTMLElement {
     const deployed = info ? info.deployed : undefined;
     const raw = info && info.detection ? info.detection.deployed : undefined;
     let label = STATE_LABEL[String(deployed)] || "…";
+    if (deployed === true && info.cover_type) label = `${label} — ${this._typeLabel(info.cover_type)}`;
     // Right after a calibration the filter starts from scratch and needs a
     // couple of agreeing frames; say what the frame reads meanwhile.
     if (deployed === null && (raw === true || raw === false)) {
@@ -395,11 +424,37 @@ class PoolCoverCard extends HTMLElement {
 
   _renderReferences(host) {
     const counts = this._info && this._info.samples;
+
+    // Which cover the next click teaches.
+    const kinds = (this._info && this._info.cover_types) || Object.keys(COVER_TYPE_LABEL);
+    const label = document.createElement("label");
+    label.className = "kind";
+    label.textContent = "Cover clicked: ";
+    const select = document.createElement("select");
+    select.disabled = this._busy;
+    for (const kind of kinds) {
+      const option = document.createElement("option");
+      option.value = kind;
+      option.textContent = this._typeLabel(kind);
+      option.selected = kind === this._selectedCoverType();
+      select.appendChild(option);
+    }
+    select.addEventListener("change", () => {
+      this._coverType = select.value;
+    });
+    label.appendChild(select);
+    host.appendChild(label);
+
     const note = document.createElement("span");
     note.className = "hint";
-    note.textContent = counts
-      ? `Learned so far: ${counts.water} water, ${counts.cover} cover.`
-      : "No reference colour learned yet.";
+    if (counts) {
+      const types = Object.entries(counts.types || {})
+        .map(([kind, count]) => `${count} ${this._typeLabel(kind).toLowerCase()}`)
+        .join(", ");
+      note.textContent = `Learned so far: ${counts.water} water, ${types || `${counts.cover} cover`}.`;
+    } else {
+      note.textContent = "No reference colour learned yet.";
+    }
     host.appendChild(note);
 
     if (!counts) return;

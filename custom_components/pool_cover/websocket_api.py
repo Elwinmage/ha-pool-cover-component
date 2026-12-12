@@ -25,6 +25,8 @@ from .const import (
     CONF_MODEL,
     CONF_REGIONS,
     CONF_TOLERANCE,
+    COVER_TYPES,
+    DEFAULT_COVER_TYPE,
     DOMAIN,
     MAX_REJECT_DISTANCE,
     MIN_REJECT_DISTANCE,
@@ -113,7 +115,12 @@ def _sample_counts(model: dict[str, Any] | None) -> dict[str, int] | None:
     def count(value: Any) -> int:
         return 1 if value and not isinstance(value[0], (list, tuple)) else len(value)
 
-    return {"water": count(model["water"]), "cover": count(model["cover"])}
+    covers = count(model["cover"])
+    kinds = model.get("cover_types") or [DEFAULT_COVER_TYPE] * covers
+    types: dict[str, int] = {}
+    for kind in kinds:
+        types[kind] = types.get(kind, 0) + 1
+    return {"water": count(model["water"]), "cover": covers, "types": types}
 
 
 def _debug_camera(hass: HomeAssistant, entry_id: str, key: str) -> str | None:
@@ -175,6 +182,8 @@ async def ws_describe(
             "tolerance_range": [MIN_REJECT_DISTANCE, MAX_REJECT_DISTANCE],
             "detection": None if status is None else status.detection.as_dict(),
             "deployed": None if status is None else status.deployed,
+            "cover_type": None if status is None else status.cover_type,
+            "cover_types": list(COVER_TYPES),
             "at_night": coordinator.at_night(),
             "tracker": coordinator.tracker.as_dict(),
         },
@@ -281,6 +290,7 @@ async def ws_set_tolerance(
         vol.Required("point"): POINT,
         vol.Optional("radius"): vol.Coerce(float),
         vol.Optional("apply", default=True): bool,
+        vol.Optional("cover_type", default=DEFAULT_COVER_TYPE): vol.In(COVER_TYPES),
     }
 )
 @websocket_api.async_response
@@ -294,7 +304,7 @@ async def ws_learn(
         return
 
     async def run() -> None:
-        result = await coordinator.async_learn(msg["point"], msg.get("radius"))
+        result = await coordinator.async_learn(msg["point"], msg.get("radius"), msg["cover_type"])
         stored = False
         if msg["apply"] and result.acceptable and result.model is not None:
             # Only the samples are stored. The tolerance stays the user's,

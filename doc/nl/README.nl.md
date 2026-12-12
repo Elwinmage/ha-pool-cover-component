@@ -131,12 +131,13 @@ Assistant, ga dan naar **Instellingen → Apparaten en diensten → Integratie t
 Detection** en kies de camera die het zwembad ziet. De kaart wordt door de
 integratie zelf aangeboden, dus je hoeft geen resource met de hand toe te voegen.
 
-Elke bewaakte camera krijgt zes entiteiten:
+Elke bewaakte camera krijgt zeven entiteiten:
 
 | entiteit | wat het is |
 |---|---|
 | `binary_sensor` *Cover deployed* | aan wanneer het zeil op het water ligt, `unknown` zolang er niet beslist is |
 | `sensor` *Cover score* | deel van het wateroppervlak dat overeenkomt met de kleur van het zeil |
+| `sensor` *Cover type* | welke afdekking op het water ligt — `shutter`, `bubble`, `winter` of `other` — leeg zolang het bad open is |
 | `sensor` *Detection reason* | waarom het laatste beeld is beslist, of waarom niet |
 | `number` *Colour tolerance* | de aanvaarde afstand tot een referentiekleur |
 | `camera` *Analysed frame* | het beeld waarop de detector heeft gewerkt, 's nachts verlicht door de schijnwerper |
@@ -208,6 +209,119 @@ Opslaan vanaf de kaart — een gebied, een kleur, een tolerantie — wordt ter p
 in plaats van de integratie opnieuw te laden. Opnieuw laden zou de
 coördinator opnieuw opbouwen, het beeld waarop je aan het werken bent weggooien en de schijnwerper
 bij de volgende cyclus weer inschakelen, één keer per opgeslagen klik.
+
+## Handleiding: één bad, twee afdekkingen
+
+Een bad dat op twee manieren wordt afgesloten: een wit lamellenrolluik op zijn
+oprolas, en in het seizoen een blauw noppenzeil op het water. De drie foto's
+zijn verzonnen beelden van hetzelfde bad in zijn drie toestanden:
+
+| open water | rolluik dicht | noppenzeil |
+|---|---|---|
+| <img src="../images/tutorial/photo_open.webp" alt="Het open bad, rolluik opgerold" width="280"> | <img src="../images/tutorial/photo_shutter.webp" alt="Het bad onder het witte rolluik" width="280"> | <img src="../images/tutorial/photo_bubble.webp" alt="Het bad onder het blauwe noppenzeil" width="280"> |
+
+Elke schermafbeelding hieronder is de echte kaart, uitgevoerd op die foto's met
+de echte detector erachter: toestanden, scores en meldingen zijn wat de
+integratie berekent. `tools/tutorial_shots.py` maakt ze opnieuw.
+
+### 1. Het water omlijnen
+
+*Measure now* geeft de kaart een beeld om op te klikken. Klik in de modus *Pool
+area* de hoeken van het water aan — hier zes punten, weg van de rand — en dan
+*Close the area*.
+
+<p align="center"><img src="../images/tutorial/01_pool_area.webp" alt="Het water omlijnen in de modus Pool area" width="560"></p>
+
+### 2. Het opgeborgen rolluik aanklikken
+
+Kies in de modus *Reference colour* **Slatted shutter** bij *Cover clicked* en
+klik dan het opgerolde rolluik aan, buiten het gebied. Eén klik leert twee
+kleuren: die van het rolluik, uit een schijf rond de klik, en die van het kale
+water, uit het hele gebied. De kleur van het rolluik wordt als voorlopig
+gemarkeerd — opgerold valt het licht er anders op dan plat — maar het bad leest
+al *Stored*.
+
+<p align="center"><img src="../images/tutorial/02_colour_stored.webp" alt="Klik op het opgerolde rolluik" width="560"></p>
+
+### 3. Het rolluik op het water aanklikken
+
+Zodra het rolluik dicht is, klikt u het opnieuw aan, nu binnen het gebied, nog
+steeds als *Slatted shutter*. Dit is de referentie die telt: geleerd over het
+hele gebied, belicht zoals de detector het zal zien. Het bad leest *Deployed —
+Slatted shutter*, 100 %.
+
+<p align="center"><img src="../images/tutorial/03_colour_shutter.webp" alt="Klik op het gesloten rolluik op het water" width="560"></p>
+
+### 4. Een nooit geleerde afdekking
+
+Het noppenzeil gaat erop. Het diepe blauw is noch het water noch het witte
+rolluik: 73 % van het gebied past bij geen enkele referentie, en de kaart
+antwoordt *Unknown* in plaats van te gokken. In de modus *View* verschijnen de
+afgewezen pixels als dof oranje op het donkerblauw; *Detection reason* geeft de
+afstanden.
+
+<p align="center"><img src="../images/tutorial/04_bubble_unknown.webp" alt="Het nog niet geleerde noppenzeil leest Unknown" width="560"></p>
+
+### 5. Het noppenzeil leren
+
+Kies terug in *Reference colour* **Bubble cover** en klik het op het water aan.
+Het komt erbij als tweede soort afdekking: *1 water, 2 slatted shutter, 1 bubble
+cover*. Een kleur die te dicht bij de referenties van een andere soort ligt om
+ervan te onderscheiden, wordt met de reden geweigerd in plaats van opgeslagen.
+
+<p align="center"><img src="../images/tutorial/05_colour_bubble.webp" alt="Het noppenzeil geleerd als tweede soort" width="560"></p>
+
+### 6. De drie toestanden controleren
+
+In de modus *View* zijn afdekkingspixels magenta en waterpixels groen. Elke
+afdekkingspixel stemt bovendien voor de soort van zijn dichtstbijzijnde
+referentie, en de meerderheid geeft de afdekking haar naam:
+
+| open water | rolluik | noppenzeil |
+|---|---|---|
+| <img src="../images/tutorial/06_view_open.webp" alt="Open bad: Stored" width="280"> | <img src="../images/tutorial/06_view_shutter.webp" alt="Rolluik: Deployed, Slatted shutter" width="280"> | <img src="../images/tutorial/06_view_bubble.webp" alt="Noppenzeil: Deployed, Bubble cover" width="280"> |
+| *Stored*, 20 % | *Deployed — Slatted shutter*, 100 % | *Deployed — Bubble cover*, 81 % |
+
+De soort wordt gepubliceerd door de `sensor` *Cover type* en door het attribuut
+`cover_type` van de binary sensor, allebei leeg zolang het bad open is. De
+huisweergave van [ElwinTech](https://elwinmage.github.io/elwintech/nl/) leest
+het om de juiste afdekking over het bad te tekenen.
+
+### 7. Twijfelachtige plekken sonderen
+
+Bij het open bad toont het diepe deel magenta vlekken. *Probe* zegt waarom: dat
+donkere water ligt op 0,048 van de referentie van het noppenzeil en op 0,073
+van die van het water. Bij 20 % van het gebied leest het bad nog *Stored* — de
+lage drempel ligt op 35 % — maar dat is de marge om in de gaten te houden.
+Krimpt ze, houd de omlijning dan weg van het diepe deel, of klik de opgeborgen
+afdekking opnieuw aan op een beeld van het open bad in dat licht: dat voegt een
+waterreferentie toe.
+
+<p align="center"><img src="../images/tutorial/07_probe_deep_end.webp" alt="Sonde op het donkere water van het diepe deel" width="560"></p>
+
+### 8. Ook 's nachts referenties nemen
+
+Al het bovenstaande is daglicht. Na zonsondergang belicht de schijnwerper van
+de camera het bad, en de kleuren veranderen mee: een schijnwerper is zelden
+neutraal wit, het water neemt zijn tint over, een wit rolluik krijgt de kleur
+van de lamp, en een noppenzeil onder een spot is niet hetzelfde als in de zon.
+Ook de afstanden tussen referenties verschuiven. Bij een bad met één afdekking
+hielden daglichtreferenties 's nachts stand; met twee afdekkingen om uit elkaar
+te houden is dat niet gegarandeerd.
+
+Leer daarom elke toestand 's nachts nog een keer, met dezelfde klikken:
+
+1. bad open, afdekking opgeborgen: *Measure with light* — of open de kaart
+   gewoon na zonsondergang, dan neemt ze zelf een belicht beeld — en klik in
+   *Reference colour* de opgeborgen afdekking aan met haar soort. Er wordt meteen
+   een nachtelijke waterreferentie bij geleerd;
+2. elke afdekking op het water: *Measure with light*, en klik ze dan op het
+   water aan met haar soort.
+
+Voor het bad hierboven zijn dat zes klikken in totaal, drie overdag en drie 's
+nachts, en een model dat elke toestand in beide lichtomstandigheden herkent.
+Controleer het resultaat in de modus *View* op een belicht beeld, en gebruik
+*Probe* op wat oranje blijft.
 
 ## Ontwikkeling
 

@@ -35,6 +35,7 @@ from .const import (
     CONF_SCORE_LOW,
     CONF_TOLERANCE,
     DEFAULT_CONFIRMATIONS,
+    DEFAULT_COVER_TYPE,
     DEFAULT_DAY_INTERVAL,
     DEFAULT_LIGHT_DELAY,
     DEFAULT_NIGHT_INTERVAL,
@@ -69,6 +70,7 @@ class CoverStatus:
     detection: Detection
     deployed: bool | None
     at_night: bool
+    cover_type: str | None = None
 
 
 class PoolCoverCoordinator(DataUpdateCoordinator[CoverStatus]):
@@ -220,7 +222,8 @@ class PoolCoverCoordinator(DataUpdateCoordinator[CoverStatus]):
         else:
             detection = await self.hass.async_add_executor_job(analyse, frame, config)
 
-        return CoverStatus(detection, self.tracker.update(detection), at_night)
+        deployed = self.tracker.update(detection)
+        return CoverStatus(detection, deployed, at_night, self.tracker.cover_type)
 
     # --- actions used by the card ------------------------------------------
 
@@ -241,14 +244,21 @@ class PoolCoverCoordinator(DataUpdateCoordinator[CoverStatus]):
         detection = self.data.detection if self.data else None
         return await self.hass.async_add_executor_job(_render, frame, config, detection)
 
-    async def async_learn(self, point: Point, radius: float | None) -> LearnResult:
+    async def async_learn(
+        self, point: Point, radius: float | None, cover_type: str = DEFAULT_COVER_TYPE
+    ) -> LearnResult:
         """Sample a reference colour from a click on a fresh frame."""
         config = self.detector_config()
         if config is None:
             raise DetectorError("draw the pool region before picking a colour")
         frame = await self.async_refresh_frame()
         return await self.hass.async_add_executor_job(
-            learn_from_click, frame, point, config, radius or DEFAULT_SAMPLE_RADIUS
+            learn_from_click,
+            frame,
+            point,
+            config,
+            radius or DEFAULT_SAMPLE_RADIUS,
+            cover_type,
         )
 
     async def async_explain(self, point: Point, radius: float | None) -> PixelReport:
@@ -302,8 +312,9 @@ class PoolCoverCoordinator(DataUpdateCoordinator[CoverStatus]):
             detection = Detection(0.0, None, "no region configured")
         else:
             detection = await self.hass.async_add_executor_job(analyse, frame, config)
+        deployed = self.tracker.update(detection)
         self.async_set_updated_data(
-            CoverStatus(detection, self.tracker.update(detection), self.at_night())
+            CoverStatus(detection, deployed, self.at_night(), self.tracker.cover_type)
         )
 
 

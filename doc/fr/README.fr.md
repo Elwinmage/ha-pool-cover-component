@@ -129,12 +129,13 @@ Assistant, puis **Paramètres → Appareils et services → Ajouter une intégra
 Detection** et choisissez la caméra qui voit la piscine. La carte est servie par
 l'intégration elle-même, donc il n'y a aucune ressource à ajouter à la main.
 
-Chaque caméra surveillée reçoit six entités :
+Chaque caméra surveillée reçoit sept entités :
 
 | entité | ce que c'est |
 |---|---|
 | `binary_sensor` *Bâche déployée* | actif quand la bâche est sur l'eau, `unknown` tant que c'est indécis |
 | `sensor` *Score de bâche* | part de la surface du bassin qui correspond à la couleur de la bâche |
+| `sensor` *Type de couverture* | la couverture posée sur l'eau — `shutter` (volet roulant), `bubble` (bâche à bulles), `winter` (bâche d'hiver) ou `other` — vide quand le bassin est ouvert |
 | `sensor` *Raison de la détection* | pourquoi la dernière image a été décidée, ou pourquoi elle ne l'a pas été |
 | `number` *Tolérance de couleur* | la distance acceptée à une couleur de référence |
 | `camera` *Image analysée* | l'image sur laquelle le détecteur a travaillé, éclairée par le projecteur la nuit |
@@ -206,6 +207,118 @@ Un enregistrement depuis la carte — une zone, une couleur, une tolérance — 
 plutôt qu'en rechargeant l'intégration. Un rechargement reconstruirait le
 coordinateur, jetterait l'image en cours de travail et rallumerait le projecteur
 au cycle suivant, une fois par clic enregistré.
+
+## Tutoriel : un bassin, deux couvertures
+
+Un bassin fermé de deux façons : un volet roulant à lames blanches sur son
+enrouleur, et une bâche à bulles bleue posée sur l'eau en saison. Les trois
+photos sont des scènes inventées du même bassin, dans ses trois états :
+
+| eau libre | volet fermé | bâche à bulles |
+|---|---|---|
+| <img src="../images/tutorial/photo_open.webp" alt="Le bassin ouvert, volet enroulé" width="280"> | <img src="../images/tutorial/photo_shutter.webp" alt="Le bassin sous le volet blanc" width="280"> | <img src="../images/tutorial/photo_bubble.webp" alt="Le bassin sous la bâche à bulles bleue" width="280"> |
+
+Chaque capture ci-dessous est la vraie carte, passée sur ces photos avec le
+vrai détecteur derrière : états, scores et messages sont ceux que calcule
+l'intégration. `tools/tutorial_shots.py` les régénère.
+
+### 1. Détourer l'eau
+
+*Measure now* donne à la carte une image sur laquelle cliquer. En mode *Pool
+area*, cliquez les coins de l'eau — ici six points, à l'écart de la margelle —
+puis *Close the area*.
+
+<p align="center"><img src="../images/tutorial/01_pool_area.webp" alt="Détourage de l'eau en mode Pool area" width="560"></p>
+
+### 2. Cliquer le volet rangé
+
+En mode *Reference colour*, choisissez **Slatted shutter** dans *Cover
+clicked*, puis cliquez le volet enroulé sur son enrouleur, hors de la zone. Un
+seul clic apprend deux couleurs : celle du volet, sur un disque autour du clic,
+et celle de l'eau nue, sur toute la zone. La couleur du volet est signalée
+comme provisoire — un volet enroulé n'est pas éclairé comme un volet à plat —
+mais le bassin se lit déjà *Stored*.
+
+<p align="center"><img src="../images/tutorial/02_colour_stored.webp" alt="Clic sur le volet enroulé" width="560"></p>
+
+### 3. Cliquer le volet sur l'eau
+
+Une fois le volet fermé, cliquez-le de nouveau, dans la zone cette fois,
+toujours comme *Slatted shutter*. C'est la référence qui compte : apprise sur
+toute la zone, éclairée comme le détecteur la verra. Le bassin se lit
+*Deployed — Slatted shutter*, 100 %.
+
+<p align="center"><img src="../images/tutorial/03_colour_shutter.webp" alt="Clic sur le volet fermé sur l'eau" width="560"></p>
+
+### 4. Une couverture jamais apprise
+
+La bâche à bulles est posée. Son bleu profond n'est ni l'eau ni le volet blanc :
+73 % de la zone ne correspond à aucune référence, et la carte répond *Unknown*
+plutôt que de deviner. En mode *View*, les pixels rejetés ressortent d'un
+orange terne sur le bleu sombre ; *Raison de la détection* donne les distances.
+
+<p align="center"><img src="../images/tutorial/04_bubble_unknown.webp" alt="La bâche à bulles, pas encore apprise, se lit Unknown" width="560"></p>
+
+### 5. Apprendre la bâche à bulles
+
+De retour en *Reference colour*, choisissez **Bubble cover** et cliquez-la sur
+l'eau. Elle s'ajoute comme deuxième type de couverture : *1 water, 2 slatted
+shutter, 1 bubble cover*. Une couleur trop proche des références d'un autre type
+pour s'en distinguer est refusée, avec la raison, au lieu d'être enregistrée.
+
+<p align="center"><img src="../images/tutorial/05_colour_bubble.webp" alt="La bâche à bulles apprise comme deuxième type" width="560"></p>
+
+### 6. Vérifier les trois états
+
+En mode *View*, les pixels de couverture sont en magenta, ceux d'eau en vert.
+Chaque pixel de couverture vote aussi pour le type de sa référence la plus
+proche, et la majorité nomme la couverture :
+
+| eau libre | volet | bâche à bulles |
+|---|---|---|
+| <img src="../images/tutorial/06_view_open.webp" alt="Bassin ouvert : Stored" width="280"> | <img src="../images/tutorial/06_view_shutter.webp" alt="Volet : Deployed, Slatted shutter" width="280"> | <img src="../images/tutorial/06_view_bubble.webp" alt="Bâche : Deployed, Bubble cover" width="280"> |
+| *Stored*, 20 % | *Deployed — Slatted shutter*, 100 % | *Deployed — Bubble cover*, 81 % |
+
+Le type est publié par le `sensor` *Type de couverture* et par l'attribut
+`cover_type` du binary sensor, tous deux vides quand le bassin est ouvert. La
+vue maison d'[ElwinTech](https://elwinmage.github.io/elwintech/) s'en sert pour
+dessiner la bonne couverture sur le bassin.
+
+### 7. Sonder ce qui paraît douteux
+
+Sur le bassin ouvert, la fosse présente des plaques magenta. *Probe* dit
+pourquoi : cette eau sombre est à 0,048 de la référence de la bâche à bulles et
+à 0,073 de celle de l'eau. À 20 % de la zone, le bassin se lit encore *Stored* —
+le seuil bas est à 35 % — mais c'est la marge à surveiller. Si elle se réduit,
+écartez le détourage de la fosse, ou recliquez la couverture rangée sur une
+image du bassin ouvert prise dans cette lumière : cela ajoute une référence
+d'eau.
+
+<p align="center"><img src="../images/tutorial/07_probe_deep_end.webp" alt="Sonde sur l'eau sombre de la fosse" width="560"></p>
+
+### 8. Prendre aussi des références de nuit
+
+Tout ce qui précède est de jour. La nuit, le projecteur de la caméra éclaire
+le bassin, et les couleurs changent avec lui : un projecteur est rarement d'un
+blanc neutre, l'eau prend sa teinte, un volet blanc prend la couleur de la
+lampe, et une bâche à bulles sous un spot n'est pas la bâche à bulles au soleil.
+Les distances entre références bougent aussi. Sur un bassin à une seule
+couverture, des références de jour ont tenu la nuit ; avec deux couvertures à
+distinguer, rien ne le garantit.
+
+Apprenez donc chaque état une fois de plus de nuit, avec les mêmes clics :
+
+1. bassin ouvert, couverture rangée : *Measure with light* — ou ouvrez
+   simplement la carte après la tombée de la nuit, elle prend d'elle-même une
+   image éclairée — puis, en *Reference colour*, cliquez la couverture rangée
+   avec son type. Une référence d'eau de nuit est apprise avec elle ;
+2. chaque couverture sur l'eau : *Measure with light*, puis cliquez-la sur l'eau
+   avec son type.
+
+Pour le bassin ci-dessus, cela fait six clics en tout, trois de jour et trois
+de nuit, et un modèle qui reconnaît chaque état sous les deux lumières. Vérifiez
+le résultat en mode *View* sur une image éclairée, et passez la *Probe* sur ce
+qui reste orange.
 
 ## Développement
 

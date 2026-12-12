@@ -131,12 +131,13 @@ Assistant e, em seguida, **Configuração → Dispositivos & serviços → Adici
 Detection** e escolha a câmara que vê a piscina. O cartão é servido pela
 própria integração, pelo que não há nenhum recurso a adicionar à mão.
 
-Cada câmara vigiada recebe seis entidades:
+Cada câmara vigiada recebe sete entidades:
 
 | entidade | o que é |
 |---|---|
 | `binary_sensor` *Cover deployed* | ativo quando a cobertura está sobre a água, `unknown` enquanto não houver decisão |
 | `sensor` *Cover score* | parte da superfície da piscina que corresponde à cor da cobertura |
+| `sensor` *Cover type* | que cobertura está sobre a água — `shutter`, `bubble`, `winter` ou `other` — vazio enquanto a piscina está aberta |
 | `sensor` *Detection reason* | porque foi decidida a última imagem, ou porque não o foi |
 | `number` *Colour tolerance* | a distância aceite a uma cor de referência |
 | `camera` *Analysed frame* | a imagem em que o detetor trabalhou, iluminada pelo projetor à noite |
@@ -208,6 +209,115 @@ Guardar a partir do cartão — uma área, uma cor, uma tolerância — é aplic
 em vez de recarregar a integração. Um recarregamento reconstruiria o
 coordenador, deitaria fora a imagem em que se está a trabalhar e voltaria a acender o projetor
 no ciclo seguinte, uma vez por cada clique guardado.
+
+## Tutorial: uma piscina, duas coberturas
+
+Uma piscina fechada de duas maneiras: um estore de lamelas brancas no seu
+enrolador e, na época, uma cobertura de bolhas azul estendida sobre a água. As
+três fotos são cenas inventadas da mesma piscina nos seus três estados:
+
+| água livre | estore fechado | cobertura de bolhas |
+|---|---|---|
+| <img src="../images/tutorial/photo_open.webp" alt="A piscina aberta, estore enrolado" width="280"> | <img src="../images/tutorial/photo_shutter.webp" alt="A piscina sob o estore branco" width="280"> | <img src="../images/tutorial/photo_bubble.webp" alt="A piscina sob a cobertura de bolhas azul" width="280"> |
+
+Cada captura abaixo é o verdadeiro cartão, executado sobre essas fotos com o
+verdadeiro detetor por trás: estados, pontuações e mensagens são os que a
+integração calcula. `tools/tutorial_shots.py` volta a gerá-las.
+
+### 1. Contornar a água
+
+*Measure now* dá ao cartão uma imagem onde clicar. No modo *Pool area*, clique
+nos cantos da água — aqui seis pontos, afastados da bordadura — e depois em
+*Close the area*.
+
+<p align="center"><img src="../images/tutorial/01_pool_area.webp" alt="Contorno da água no modo Pool area" width="560"></p>
+
+### 2. Clicar no estore arrumado
+
+No modo *Reference colour*, escolha **Slatted shutter** em *Cover clicked* e
+clique no estore enrolado no enrolador, fora da zona. Um só clique ensina duas
+cores: a do estore, de um disco à volta do clique, e a da água nua, de toda a
+zona. A cor do estore fica marcada como provisória — enrolado não recebe a luz
+como estendido — mas a piscina já se lê *Stored*.
+
+<p align="center"><img src="../images/tutorial/02_colour_stored.webp" alt="Clique no estore enrolado" width="560"></p>
+
+### 3. Clicar no estore sobre a água
+
+Com o estore fechado, clique de novo, desta vez dentro da zona, sempre como
+*Slatted shutter*. É esta a referência que conta: aprendida sobre toda a zona,
+iluminada como o detetor a verá. A piscina lê-se *Deployed — Slatted shutter*,
+100 %.
+
+<p align="center"><img src="../images/tutorial/03_colour_shutter.webp" alt="Clique no estore fechado sobre a água" width="560"></p>
+
+### 4. Uma cobertura nunca ensinada
+
+Coloca-se a cobertura de bolhas. O seu azul profundo não é nem a água nem o
+estore branco: 73 % da zona não corresponde a nenhuma referência, e o cartão
+responde *Unknown* em vez de adivinhar. No modo *View*, os píxeis rejeitados
+saem num laranja baço sobre o azul escuro; *Detection reason* dá as distâncias.
+
+<p align="center"><img src="../images/tutorial/04_bubble_unknown.webp" alt="A cobertura de bolhas, ainda não ensinada, lê-se Unknown" width="560"></p>
+
+### 5. Ensinar a cobertura de bolhas
+
+De volta a *Reference colour*, escolha **Bubble cover** e clique nela sobre a
+água. Junta-se como segundo tipo de cobertura: *1 water, 2 slatted shutter, 1
+bubble cover*. Uma cor demasiado próxima das referências de outro tipo para se
+distinguir delas é recusada, com o motivo, em vez de ser guardada.
+
+<p align="center"><img src="../images/tutorial/05_colour_bubble.webp" alt="A cobertura de bolhas aprendida como segundo tipo" width="560"></p>
+
+### 6. Verificar os três estados
+
+No modo *View*, os píxeis de cobertura ficam a magenta e os de água a verde.
+Cada píxel de cobertura vota também no tipo da sua referência mais próxima, e
+a maioria dá o nome à cobertura:
+
+| água livre | estore | cobertura de bolhas |
+|---|---|---|
+| <img src="../images/tutorial/06_view_open.webp" alt="Piscina aberta: Stored" width="280"> | <img src="../images/tutorial/06_view_shutter.webp" alt="Estore: Deployed, Slatted shutter" width="280"> | <img src="../images/tutorial/06_view_bubble.webp" alt="Bolhas: Deployed, Bubble cover" width="280"> |
+| *Stored*, 20 % | *Deployed — Slatted shutter*, 100 % | *Deployed — Bubble cover*, 81 % |
+
+O tipo é publicado pelo `sensor` *Cover type* e pelo atributo `cover_type` do
+binary sensor, ambos vazios enquanto a piscina está aberta. A vista da casa do
+[ElwinTech](https://elwinmage.github.io/elwintech/pt/) lê-o para desenhar a
+cobertura certa sobre a piscina.
+
+### 7. Sondar o que parece duvidoso
+
+Com a piscina aberta, a zona funda mostra manchas magenta. *Probe* diz porquê:
+essa água escura está a 0,048 da referência da cobertura de bolhas e a 0,073 da
+da água. Com 20 % da zona, a piscina ainda se lê *Stored* — o limiar baixo está
+nos 35 % — mas é essa a margem a vigiar. Se encolher, afaste o contorno da zona
+funda, ou volte a clicar na cobertura arrumada numa imagem da piscina aberta
+tirada com essa luz: acrescenta uma referência de água.
+
+<p align="center"><img src="../images/tutorial/07_probe_deep_end.webp" alt="Sonda sobre a água escura da zona funda" width="560"></p>
+
+### 8. Tirar também referências de noite
+
+Tudo o que está acima é de dia. De noite, o projetor da câmara ilumina a
+piscina, e as cores mudam com ele: um projetor raramente é de um branco neutro,
+a água toma a sua tonalidade, um estore branco toma a cor da lâmpada, e uma
+cobertura de bolhas sob um foco não é a mesma que ao sol. As distâncias entre
+referências também se deslocam. Numa piscina com uma só cobertura, as
+referências de dia aguentaram de noite; com duas coberturas a distinguir, nada
+o garante.
+
+Ensine portanto cada estado mais uma vez de noite, com os mesmos cliques:
+
+1. piscina aberta, cobertura arrumada: *Measure with light* — ou abra
+   simplesmente o cartão depois de anoitecer, ele tira sozinho uma imagem
+   iluminada — e depois, em *Reference colour*, clique na cobertura arrumada
+   com o seu tipo. Com ela é aprendida uma referência de água noturna;
+2. cada cobertura sobre a água: *Measure with light*, e depois clique nela
+   sobre a água com o seu tipo.
+
+Para a piscina acima são seis cliques ao todo, três de dia e três de noite, e
+um modelo que reconhece cada estado com as duas luzes. Verifique o resultado no
+modo *View* numa imagem iluminada e passe a *Probe* pelo que ficar laranja.
 
 ## Desenvolvimento
 

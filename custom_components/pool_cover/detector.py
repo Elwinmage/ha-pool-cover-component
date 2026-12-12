@@ -22,6 +22,11 @@ surface: floating leaves, foam, the reflection of a bright sky.  Those pixels
 are counted out of the vote, and a region where too many of them pile up is
 declared unusable rather than decided on the remainder.
 
+Each reference colour of the cover also carries the kind of cover it was
+learned on.  Once the frame reads as covered, every cover pixel votes for the
+kind of its nearest reference, which tells a slatted shutter from a bubble
+cover on a pool closed both ways.
+
 This module has no Home Assistant dependency on purpose: it is driven by the
 integration at runtime and by ``tools/calibrate.py`` offline.
 """
@@ -36,6 +41,8 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from .const import (
+    COVER_TYPES,
+    DEFAULT_COVER_TYPE,
     DEFAULT_MAX_LUMA,
     DEFAULT_MAX_REJECTED_RATIO,
     DEFAULT_MIN_LUMA,
@@ -111,11 +118,16 @@ class ColourModel:
     under the camera spotlight, and one point cannot stand for all of them.  A
     pixel belongs to the surface whose nearest sample is nearest, and every new
     calibration click adds to the set instead of replacing it.
+
+    ``cover_types`` runs alongside ``cover``: the kind of cover each sample was
+    learned on. Left empty, every cover sample is of the default kind, which
+    is how a model stored before cover types existed loads.
     """
 
     water: tuple[Point, ...]
     cover: tuple[Point, ...]
     reject_distance: float = DEFAULT_REJECT_DISTANCE
+    cover_types: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         """Validate that the two sets are usable and distinguishable."""
@@ -123,8 +135,23 @@ class ColourModel:
             raise DetectorError("reject_distance must be positive")
         if not self.water or not self.cover:
             raise DetectorError("both surfaces need at least one sample")
+        if not self.cover_types:
+            # Frozen dataclass: the default is filled in once, at creation.
+            object.__setattr__(self, "cover_types", (DEFAULT_COVER_TYPE,) * len(self.cover))
+        if len(self.cover_types) != len(self.cover):
+            raise DetectorError("every cover sample needs exactly one cover type")
+        if unknown := set(self.cover_types) - set(COVER_TYPES):
+            raise DetectorError(f"unknown cover type: {', '.join(sorted(unknown))}")
         if self.separation <= 0.0:
             raise DetectorError("the water and cover references are identical")
+
+    @property
+    def type_counts(self) -> dict[str, int]:
+        """Return how many cover samples each kind of cover holds."""
+        counts: dict[str, int] = {}
+        for kind in self.cover_types:
+            counts[kind] = counts.get(kind, 0) + 1
+        return counts
 
     @property
     def separation(self) -> float:
@@ -141,6 +168,25 @@ class ColourModel:
             return np.linalg.norm(chroma[:, None, :] - points, axis=2).min(axis=1)
 
         return nearest(self.water), nearest(self.cover)
+
+    def nearest_cover_type(self, chroma: np.ndarray) -> list[str]:
+        """Return, for each pixel, the kind of its nearest cover sample."""
+        points = np.asarray(self.cover)[None, :, :]
+        index = np.linalg.norm(chroma[:, None, :] - points, axis=2).argmin(axis=1)
+        return [self.cover_types[i] for i in index]
+
+    def cover_type_votes(self, chroma: np.ndarray) -> dict[str, int]:
+        """Count the pixels nearest to each kind of cover."""
+        if len(chroma) == 0:
+            return {}
+        points = np.asarray(self.cover)[None, :, :]
+        index = np.linalg.norm(chroma[:, None, :] - points, axis=2).argmin(axis=1)
+        per_sample = np.bincount(index, minlength=len(self.cover))
+        votes: dict[str, int] = {}
+        for kind, count in zip(self.cover_types, per_sample, strict=True):
+            if count:
+                votes[kind] = votes.get(kind, 0) + int(count)
+        return votes
 
     def classify(self, chroma: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Return the ``(is_cover, accepted)`` masks for ``(n, 2)`` chromaticities."""
@@ -175,12 +221,14 @@ class ColourModel:
         self,
         water: Point | None = None,
         cover: Point | None = None,
+        cover_type: str = DEFAULT_COVER_TYPE,
     ) -> ColourModel:
         """Return a copy carrying one more sample of each surface given."""
         return ColourModel(
             water=(*self.water, water) if water else self.water,
             cover=(*self.cover, cover) if cover else self.cover,
             reject_distance=self.reject_distance,
+            cover_types=(*self.cover_types, cover_type) if cover else self.cover_types,
         )
 
     def as_dict(self) -> dict[str, Any]:
@@ -188,6 +236,7 @@ class ColourModel:
         return {
             "water": [list(point) for point in self.water],
             "cover": [list(point) for point in self.cover],
+            "cover_types": list(self.cover_types),
             "reject_distance": self.reject_distance,
         }
 
@@ -205,6 +254,7 @@ class ColourModel:
             water=cls._points(data["water"]),
             cover=cls._points(data["cover"]),
             reject_distance=float(data.get("reject_distance", DEFAULT_REJECT_DISTANCE)),
+            cover_types=tuple(str(kind) for kind in data.get("cover_types") or ()),
         )
 
 
@@ -270,6 +320,8 @@ class RoiResult:
     cover_ratio: float
     to_water: float = 0.0
     to_cover: float = 0.0
+    cover_types: dict[str, int] = field(default_factory=dict)
+    """Cover pixels of the region, counted by the kind of their nearest sample."""
 
     @property
     def valid_ratio(self) -> float:
@@ -295,6 +347,7 @@ class RoiResult:
             "cover_ratio": round(self.cover_ratio, 4),
             "to_water": round(self.to_water, 4),
             "to_cover": round(self.to_cover, 4),
+            "cover_types": dict(self.cover_types),
         }
 
 
@@ -306,6 +359,8 @@ class Detection:
     deployed: bool | None
     reason: str
     regions: tuple[RoiResult, ...] = field(default_factory=tuple)
+    cover_type: str | None = None
+    """Kind of cover on the water, only when the frame reads as covered."""
 
     def as_dict(self) -> dict[str, Any]:
         """Return a JSON serialisable representation."""
@@ -313,6 +368,7 @@ class Detection:
             "score": round(self.score, 4),
             "deployed": self.deployed,
             "reason": self.reason,
+            "cover_type": self.cover_type,
             "regions": [region.as_dict() for region in self.regions],
         }
 
@@ -371,7 +427,17 @@ def analyse_roi(rgb: np.ndarray, roi: Roi, config: DetectorConfig) -> RoiResult:
         ratio,
         float(np.median(to_water)),
         float(np.median(to_cover)),
+        config.model.cover_type_votes(chroma[accepted & is_cover]),
     )
+
+
+def leading_cover_type(regions: tuple[RoiResult, ...]) -> str | None:
+    """Return the kind of cover most cover pixels vote for, over all regions."""
+    votes: dict[str, int] = {}
+    for region in regions:
+        for kind, count in region.cover_types.items():
+            votes[kind] = votes.get(kind, 0) + count
+    return max(votes, key=lambda kind: votes[kind], default=None)
 
 
 def analyse(frame: bytes | Image.Image | np.ndarray, config: DetectorConfig) -> Detection:
@@ -410,7 +476,9 @@ def analyse(frame: bytes | Image.Image | np.ndarray, config: DetectorConfig) -> 
             )
 
     score = float(np.mean([region.cover_ratio for region in regions]))
-    return Detection(score, score >= 0.5, "ok", regions)
+    deployed = score >= 0.5
+    cover_type = leading_cover_type(regions) if deployed else None
+    return Detection(score, deployed, "ok", regions, cover_type)
 
 
 def annotate(
@@ -455,6 +523,8 @@ def annotate(
 
     if detection is not None:
         state = {True: "DEPLOYED", False: "STORED", None: "UNKNOWN"}[detection.deployed]
+        if detection.cover_type:
+            state = f"{state} ({detection.cover_type})"
         draw.text(
             (8, 8),
             f"{state}  score={detection.score:.3f}  {detection.reason}",
@@ -511,7 +581,11 @@ class LearnResult:
             "samples": (
                 None
                 if self.model is None
-                else {"water": len(self.model.water), "cover": len(self.model.cover)}
+                else {
+                    "water": len(self.model.water),
+                    "cover": len(self.model.cover),
+                    "types": self.model.type_counts,
+                }
             ),
         }
 
@@ -525,6 +599,8 @@ class PixelReport:
     to_water: float
     to_cover: float
     verdict: str
+    cover_type: str | None = None
+    """Kind of the nearest cover sample, whatever the verdict."""
 
     def as_dict(self) -> dict[str, Any]:
         """Return a JSON serialisable representation."""
@@ -534,6 +610,7 @@ class PixelReport:
             "to_water": round(self.to_water, 4),
             "to_cover": round(self.to_cover, 4),
             "verdict": self.verdict,
+            "cover_type": self.cover_type,
         }
 
 
@@ -581,6 +658,7 @@ def learn_from_click(
     point: Point,
     config: DetectorConfig,
     radius: float = DEFAULT_SAMPLE_RADIUS,
+    cover_type: str = DEFAULT_COVER_TYPE,
 ) -> LearnResult:
     """Add a reference colour from a single click on the cover.
 
@@ -594,6 +672,11 @@ def learn_from_click(
     the spotlight are three different colours, and a model holding all three
     recognises the pool in all three conditions; a model rebuilt from the last
     click only ever knows the last one.
+
+    ``cover_type`` is the kind of cover clicked. On a frame where the cover
+    lies on the water, the frame must also read as that kind: a colour too
+    close to the reference of another kind to be told apart from it would
+    only ever be outvoted, and is refused rather than stored.
 
     The result is checked against the frame it came from, which is the one
     frame whose answer is known: a model that cannot classify its own
@@ -647,11 +730,13 @@ def learn_from_click(
                 water=(water.chroma,),
                 cover=(cover.chroma,),
                 reject_distance=config.tolerance_hint,
+                cover_types=(cover_type,),
             )
         else:
             model = config.model.with_samples(
                 water=water.chroma if water else None,
                 cover=cover.chroma,
+                cover_type=cover_type,
             )
     except DetectorError as err:
         return LearnResult(config.model, water, cover, on_water, False, str(err))
@@ -687,7 +772,22 @@ def learn_from_click(
             suggested,
         )
 
-    counts = f"{len(model.water)} water, {len(model.cover)} cover"
+    if on_water and detection.cover_type != cover_type:
+        return LearnResult(
+            model,
+            water,
+            cover,
+            on_water,
+            False,
+            f"the pool reads as {detection.cover_type} rather than {cover_type} on this "
+            f"frame: this colour is too close to the {detection.cover_type} references "
+            "to tell the two covers apart",
+            detection.score,
+            suggested,
+        )
+
+    kinds = ", ".join(f"{count} {kind}" for kind, count in model.type_counts.items())
+    counts = f"{len(model.water)} water, {len(model.cover)} cover ({kinds})"
     message = f"ok — {counts} samples"
     if not on_water:
         message = (
@@ -717,10 +817,12 @@ def explain(
     if sample is None:
         raise DetectorError("nothing usable under the click: too dark or burnt out")
 
-    water, cover = config.model.distances(np.array([sample.chroma]))
+    chroma = np.array([sample.chroma])
+    water, cover = config.model.distances(chroma)
     to_water, to_cover = float(water[0]), float(cover[0])
     if min(to_water, to_cover) > config.model.reject_distance:
         verdict = "rejected"
     else:
         verdict = "cover" if to_cover < to_water else "water"
-    return PixelReport(sample.chroma, sample.pixels, to_water, to_cover, verdict)
+    kind = config.model.nearest_cover_type(chroma)[0]
+    return PixelReport(sample.chroma, sample.pixels, to_water, to_cover, verdict, kind)

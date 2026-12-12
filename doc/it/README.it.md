@@ -131,12 +131,13 @@ Assistant, poi **Impostazioni → Dispositivi e servizi → Aggiungi integrazion
 Detection** e scegliere la telecamera che vede la piscina. La scheda è servita
 dall'integrazione stessa, quindi non c'è alcuna risorsa da aggiungere a mano.
 
-Ogni telecamera sorvegliata riceve sei entità:
+Ogni telecamera sorvegliata riceve sette entità:
 
 | entità | che cos'è |
 |---|---|
 | `binary_sensor` *Cover deployed* | attivo quando la copertura è sull'acqua, `unknown` finché non si decide |
 | `sensor` *Cover score* | quota della superficie della vasca che corrisponde al colore della copertura |
+| `sensor` *Cover type* | quale copertura è sull'acqua — `shutter`, `bubble`, `winter` o `other` — vuoto finché la vasca è aperta |
 | `sensor` *Detection reason* | perché l'ultima immagine è stata decisa, o perché non lo è stata |
 | `number` *Colour tolerance* | la distanza accettata da un colore di riferimento |
 | `camera` *Analysed frame* | l'immagine su cui ha lavorato il rilevatore, illuminata dal faretto di notte |
@@ -208,6 +209,120 @@ Il salvataggio dalla scheda — un'area, un colore, una tolleranza — viene app
 anziché ricaricando l'integrazione. Un ricaricamento ricostruirebbe il
 coordinatore, butterebbe via l'immagine su cui si sta lavorando e riaccenderebbe il faretto
 al ciclo successivo, una volta per ogni clic salvato.
+
+## Tutorial: una vasca, due coperture
+
+Una vasca chiusa in due modi: una tapparella a lamelle bianche sul suo
+avvolgitore e, in stagione, una copertura a bolle blu stesa sull'acqua. Le tre
+foto sono scene inventate della stessa vasca nei suoi tre stati:
+
+| acqua libera | tapparella chiusa | copertura a bolle |
+|---|---|---|
+| <img src="../images/tutorial/photo_open.webp" alt="La vasca aperta, tapparella avvolta" width="280"> | <img src="../images/tutorial/photo_shutter.webp" alt="La vasca sotto la tapparella bianca" width="280"> | <img src="../images/tutorial/photo_bubble.webp" alt="La vasca sotto la copertura a bolle blu" width="280"> |
+
+Ogni schermata qui sotto è la vera scheda, eseguita su quelle foto con il vero
+rilevatore dietro: stati, punteggi e messaggi sono quelli calcolati
+dall'integrazione. `tools/tutorial_shots.py` li rigenera.
+
+### 1. Contornare l'acqua
+
+*Measure now* dà alla scheda un'immagine su cui cliccare. In modalità *Pool
+area*, cliccate gli angoli dell'acqua — qui sei punti, lontani dal bordo — poi
+*Close the area*.
+
+<p align="center"><img src="../images/tutorial/01_pool_area.webp" alt="Contorno dell'acqua in modalità Pool area" width="560"></p>
+
+### 2. Cliccare la tapparella riposta
+
+In modalità *Reference colour*, scegliete **Slatted shutter** in *Cover
+clicked*, poi cliccate la tapparella avvolta sull'avvolgitore, fuori dalla
+zona. Un solo clic insegna due colori: quello della tapparella, da un disco
+attorno al clic, e quello dell'acqua nuda, da tutta la zona. Il colore della
+tapparella è segnalato come provvisorio — avvolta non è illuminata come stesa —
+ma la vasca si legge già *Stored*.
+
+<p align="center"><img src="../images/tutorial/02_colour_stored.webp" alt="Clic sulla tapparella avvolta" width="560"></p>
+
+### 3. Cliccare la tapparella sull'acqua
+
+Con la tapparella chiusa, cliccatela di nuovo, questa volta dentro la zona,
+sempre come *Slatted shutter*. È il riferimento che conta: appreso su tutta la
+zona, illuminato come lo vedrà il rilevatore. La vasca si legge *Deployed —
+Slatted shutter*, 100 %.
+
+<p align="center"><img src="../images/tutorial/03_colour_shutter.webp" alt="Clic sulla tapparella chiusa sull'acqua" width="560"></p>
+
+### 4. Una copertura mai insegnata
+
+Viene stesa la copertura a bolle. Il suo blu profondo non è né l'acqua né la
+tapparella bianca: il 73 % della zona non corrisponde a nessun riferimento, e la
+scheda risponde *Unknown* invece di tirare a indovinare. In modalità *View* i
+pixel scartati appaiono di un arancione spento sul blu scuro; *Detection
+reason* dà le distanze.
+
+<p align="center"><img src="../images/tutorial/04_bubble_unknown.webp" alt="La copertura a bolle, non ancora insegnata, si legge Unknown" width="560"></p>
+
+### 5. Insegnare la copertura a bolle
+
+Tornati in *Reference colour*, scegliete **Bubble cover** e cliccatela
+sull'acqua. Si aggiunge come secondo tipo di copertura: *1 water, 2 slatted
+shutter, 1 bubble cover*. Un colore troppo vicino ai riferimenti di un altro
+tipo per distinguersene viene rifiutato, con il motivo, invece di essere
+salvato.
+
+<p align="center"><img src="../images/tutorial/05_colour_bubble.webp" alt="La copertura a bolle appresa come secondo tipo" width="560"></p>
+
+### 6. Verificare i tre stati
+
+In modalità *View* i pixel di copertura sono in magenta e quelli d'acqua in
+verde. Ogni pixel di copertura vota anche per il tipo del suo riferimento più
+vicino, e la maggioranza dà il nome alla copertura:
+
+| acqua libera | tapparella | copertura a bolle |
+|---|---|---|
+| <img src="../images/tutorial/06_view_open.webp" alt="Vasca aperta: Stored" width="280"> | <img src="../images/tutorial/06_view_shutter.webp" alt="Tapparella: Deployed, Slatted shutter" width="280"> | <img src="../images/tutorial/06_view_bubble.webp" alt="Bolle: Deployed, Bubble cover" width="280"> |
+| *Stored*, 20 % | *Deployed — Slatted shutter*, 100 % | *Deployed — Bubble cover*, 81 % |
+
+Il tipo è pubblicato dal `sensor` *Cover type* e dall'attributo `cover_type`
+del binary sensor, entrambi vuoti finché la vasca è aperta. La vista della casa
+di [ElwinTech](https://elwinmage.github.io/elwintech/it/) lo legge per
+disegnare la copertura giusta sulla vasca.
+
+### 7. Sondare ciò che sembra dubbio
+
+Con la vasca aperta, la parte profonda mostra chiazze magenta. *Probe* dice
+perché: quell'acqua scura è a 0,048 dal riferimento della copertura a bolle e a
+0,073 da quello dell'acqua. Al 20 % della zona la vasca si legge ancora
+*Stored* — la soglia bassa è al 35 % — ma è il margine da tenere d'occhio. Se si
+riduce, tenete il contorno lontano dalla parte profonda, oppure ricliccate la
+copertura riposta su un'immagine della vasca aperta presa con quella luce:
+aggiunge un riferimento d'acqua.
+
+<p align="center"><img src="../images/tutorial/07_probe_deep_end.webp" alt="Sonda sull'acqua scura della parte profonda" width="560"></p>
+
+### 8. Prendere riferimenti anche di notte
+
+Tutto quanto sopra è di giorno. Di notte il faro della telecamera illumina la
+vasca, e i colori cambiano con lui: un faro è raramente di un bianco neutro,
+l'acqua ne prende la tinta, una tapparella bianca prende il colore della
+lampada, e una copertura a bolle sotto un faro non è quella al sole. Anche le
+distanze tra i riferimenti si spostano. Su una vasca con una sola copertura, i
+riferimenti diurni hanno tenuto di notte; con due coperture da distinguere,
+nulla lo garantisce.
+
+Insegnate quindi ogni stato una volta in più di notte, con gli stessi clic:
+
+1. vasca aperta, copertura riposta: *Measure with light* — o aprite
+   semplicemente la scheda dopo il tramonto, prende da sola un'immagine
+   illuminata — poi, in *Reference colour*, cliccate la copertura riposta con
+   il suo tipo. Insieme viene appreso un riferimento d'acqua notturno;
+2. ogni copertura sull'acqua: *Measure with light*, poi cliccatela sull'acqua
+   con il suo tipo.
+
+Per la vasca qui sopra sono sei clic in tutto, tre di giorno e tre di notte, e
+un modello che riconosce ogni stato con entrambe le luci. Verificate il
+risultato in modalità *View* su un'immagine illuminata, e passate la *Probe* su
+ciò che resta arancione.
 
 ## Sviluppo
 

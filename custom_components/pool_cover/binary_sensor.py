@@ -41,6 +41,7 @@ class PoolCoverBinarySensor(PoolCoverEntity, BinarySensorEntity):
         if status is None:
             return {}
         return {
+            "cover_type": status.cover_type,
             "score": round(status.detection.score, 4),
             "reason": status.detection.reason,
             "at_night": status.at_night,

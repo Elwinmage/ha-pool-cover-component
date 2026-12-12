@@ -53,6 +53,15 @@
       "score": {
         "name": "Score de bâche"
       },
+      "cover_type": {
+        "name": "Type de couverture",
+        "state": {
+          "shutter": "Volet roulant",
+          "bubble": "Bâche à bulles",
+          "winter": "Bâche d'hiver",
+          "other": "Autre couverture"
+        }
+      },
       "reason": {
         "name": "Raison de la détection"
       }

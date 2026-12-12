@@ -36,6 +36,7 @@ class CoverStateTracker:
     unknown_after: int = DEFAULT_UNKNOWN_AFTER
 
     state: bool | None = None
+    cover_type: str | None = None
     last_score: float | None = None
     last_reason: str = "no measurement yet"
     _pending: bool | None = None
@@ -44,6 +45,17 @@ class CoverStateTracker:
 
     def update(self, detection: Detection) -> bool | None:
         """Feed one detection and return the current stable state."""
+        state = self._update(detection)
+        # The kind of cover follows the frames that read as covered, and is
+        # kept through undecidable ones as long as the state itself holds.
+        if state is not True:
+            self.cover_type = None
+        elif detection.cover_type:
+            self.cover_type = detection.cover_type
+        return state
+
+    def _update(self, detection: Detection) -> bool | None:
+        """Apply the hysteresis and the confirmation count."""
         self.last_score = detection.score
         self.last_reason = detection.reason
 
@@ -88,6 +100,7 @@ class CoverStateTracker:
     def reset(self) -> None:
         """Forget everything, as after a configuration change."""
         self.state = None
+        self.cover_type = None
         self.last_score = None
         self.last_reason = "no measurement yet"
         self._pending = None
@@ -98,6 +111,7 @@ class CoverStateTracker:
         """Return the diagnostic attributes exposed by the entities."""
         return {
             "state": self.state,
+            "cover_type": self.cover_type,
             "score": None if self.last_score is None else round(self.last_score, 4),
             "reason": self.last_reason,
             "pending": self._pending,

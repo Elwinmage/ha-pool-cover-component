@@ -131,12 +131,13 @@ Assistanta, a następnie **Ustawienia → Urządzenia oraz usługi → Dodaj int
 Detection** i wybierz kamerę, która widzi basen. Kartę udostępnia sama
 integracja, więc nie trzeba ręcznie dodawać żadnego zasobu.
 
-Każda obserwowana kamera otrzymuje sześć encji:
+Każda obserwowana kamera otrzymuje siedem encji:
 
 | encja | co to jest |
 |---|---|
 | `binary_sensor` *Cover deployed* | włączony, gdy plandeka leży na wodzie, `unknown`, dopóki nie ma rozstrzygnięcia |
 | `sensor` *Cover score* | udział powierzchni basenu odpowiadający kolorowi plandeki |
+| `sensor` *Cover type* | które przykrycie leży na wodzie — `shutter`, `bubble`, `winter` lub `other` — puste, gdy basen jest otwarty |
 | `sensor` *Detection reason* | dlaczego ostatni kadr został rozstrzygnięty albo dlaczego nie |
 | `number` *Colour tolerance* | dopuszczalna odległość od koloru odniesienia |
 | `camera` *Analysed frame* | kadr, na którym pracował detektor, nocą oświetlony reflektorem |
@@ -208,6 +209,116 @@ Zapis z karty — obszar, kolor, tolerancja — jest stosowany w miejscu,
 bez przeładowywania integracji. Przeładowanie odbudowałoby
 koordynator, wyrzuciłoby kadr, na którym właśnie pracujesz, i ponownie włączyłoby reflektor
 w następnym cyklu, raz na każde zapisane kliknięcie.
+
+## Samouczek: jeden basen, dwa przykrycia
+
+Basen zamykany na dwa sposoby: białą roletą lamelową na zwijaczu oraz, w
+sezonie, niebieską plandeką bąbelkową na wodzie. Trzy zdjęcia to wymyślone
+sceny tego samego basenu w jego trzech stanach:
+
+| otwarta woda | roleta zamknięta | plandeka bąbelkowa |
+|---|---|---|
+| <img src="../images/tutorial/photo_open.webp" alt="Otwarty basen, roleta zwinięta" width="280"> | <img src="../images/tutorial/photo_shutter.webp" alt="Basen pod białą roletą" width="280"> | <img src="../images/tutorial/photo_bubble.webp" alt="Basen pod niebieską plandeką bąbelkową" width="280"> |
+
+Każdy zrzut ekranu poniżej to prawdziwa karta uruchomiona na tych zdjęciach, z
+prawdziwym detektorem w tle: stany, wyniki i komunikaty to to, co oblicza
+integracja. `tools/tutorial_shots.py` generuje je ponownie.
+
+### 1. Obrysować wodę
+
+*Measure now* daje karcie obraz do klikania. W trybie *Pool area* kliknij
+narożniki wody — tu sześć punktów, z dala od obrzeża — a potem *Close the
+area*.
+
+<p align="center"><img src="../images/tutorial/01_pool_area.webp" alt="Obrys wody w trybie Pool area" width="560"></p>
+
+### 2. Kliknąć zwiniętą roletę
+
+W trybie *Reference colour* wybierz **Slatted shutter** w *Cover clicked*, a
+następnie kliknij roletę zwiniętą na zwijaczu, poza obszarem. Jedno kliknięcie
+uczy dwóch kolorów: rolety, z koła wokół kliknięcia, i czystej wody, z całego
+obszaru. Kolor rolety zostaje oznaczony jako tymczasowy — zwinięta jest inaczej
+oświetlona niż rozłożona — ale basen już czyta się jako *Stored*.
+
+<p align="center"><img src="../images/tutorial/02_colour_stored.webp" alt="Kliknięcie zwiniętej rolety" width="560"></p>
+
+### 3. Kliknąć roletę na wodzie
+
+Gdy roleta jest zamknięta, kliknij ją ponownie, tym razem wewnątrz obszaru,
+nadal jako *Slatted shutter*. To ta referencja się liczy: wyuczona na całym
+obszarze, oświetlona tak, jak zobaczy ją detektor. Basen czyta się jako
+*Deployed — Slatted shutter*, 100 %.
+
+<p align="center"><img src="../images/tutorial/03_colour_shutter.webp" alt="Kliknięcie zamkniętej rolety na wodzie" width="560"></p>
+
+### 4. Przykrycie nigdy nie wyuczone
+
+Na wodę trafia plandeka bąbelkowa. Jej głęboki błękit to ani woda, ani biała
+roleta: 73 % obszaru nie pasuje do żadnej referencji, a karta odpowiada
+*Unknown* zamiast zgadywać. W trybie *View* odrzucone piksele wychodzą matowym
+pomarańczem na ciemnym błękicie; *Detection reason* podaje odległości.
+
+<p align="center"><img src="../images/tutorial/04_bubble_unknown.webp" alt="Niewyuczona plandeka bąbelkowa czyta się jako Unknown" width="560"></p>
+
+### 5. Nauczyć plandekę bąbelkową
+
+Wróć do *Reference colour*, wybierz **Bubble cover** i kliknij ją na wodzie.
+Dołącza jako drugi rodzaj przykrycia: *1 water, 2 slatted shutter, 1 bubble
+cover*. Kolor zbyt bliski referencjom innego rodzaju, by dało się go od nich
+odróżnić, zostaje odrzucony, z podaniem powodu, zamiast zapisany.
+
+<p align="center"><img src="../images/tutorial/05_colour_bubble.webp" alt="Plandeka bąbelkowa wyuczona jako drugi rodzaj" width="560"></p>
+
+### 6. Sprawdzić trzy stany
+
+W trybie *View* piksele przykrycia są magentowe, a piksele wody zielone. Każdy
+piksel przykrycia głosuje też na rodzaj najbliższej referencji, a większość
+nazywa przykrycie:
+
+| otwarta woda | roleta | plandeka bąbelkowa |
+|---|---|---|
+| <img src="../images/tutorial/06_view_open.webp" alt="Otwarty basen: Stored" width="280"> | <img src="../images/tutorial/06_view_shutter.webp" alt="Roleta: Deployed, Slatted shutter" width="280"> | <img src="../images/tutorial/06_view_bubble.webp" alt="Plandeka: Deployed, Bubble cover" width="280"> |
+| *Stored*, 20 % | *Deployed — Slatted shutter*, 100 % | *Deployed — Bubble cover*, 81 % |
+
+Rodzaj publikują `sensor` *Cover type* i atrybut `cover_type` binary sensora,
+oba puste, gdy basen jest otwarty. Widok domu
+[ElwinTech](https://elwinmage.github.io/elwintech/pl/) odczytuje go, by
+narysować nad basenem właściwe przykrycie.
+
+### 7. Sondować to, co budzi wątpliwości
+
+Przy otwartym basenie głęboka część pokazuje magentowe plamy. *Probe* mówi,
+dlaczego: ta ciemna woda leży 0,048 od referencji plandeki bąbelkowej i 0,073
+od referencji wody. Przy 20 % obszaru basen nadal czyta się jako *Stored* —
+dolny próg to 35 % — ale to margines, którego trzeba pilnować. Jeśli się
+kurczy, odsuń obrys od głębokiej części albo kliknij ponownie zwinięte
+przykrycie na obrazie otwartego basenu zrobionym w tym świetle: dodaje to
+referencję wody.
+
+<p align="center"><img src="../images/tutorial/07_probe_deep_end.webp" alt="Sonda na ciemnej wodzie w głębokiej części" width="560"></p>
+
+### 8. Zbierać referencje także nocą
+
+Wszystko powyżej to światło dzienne. Po zmroku reflektor kamery oświetla
+basen, a kolory zmieniają się razem z nim: reflektor rzadko świeci neutralną
+bielą, woda przyjmuje jego odcień, biała roleta przybiera kolor lampy, a
+plandeka bąbelkowa w świetle reflektora to nie ta sama plandeka co w słońcu.
+Przesuwają się też odległości między referencjami. Na basenie z jednym
+przykryciem referencje dzienne sprawdzały się nocą; przy dwóch przykryciach do
+rozróżnienia nic tego nie gwarantuje.
+
+Dlatego naucz każdy stan jeszcze raz nocą, tymi samymi kliknięciami:
+
+1. basen otwarty, przykrycie zwinięte: *Measure with light* — albo po prostu
+   otwórz kartę po zmroku, sama zrobi oświetlony obraz — a potem w *Reference
+   colour* kliknij zwinięte przykrycie z jego rodzajem. Razem z nim uczy się
+   nocna referencja wody;
+2. każde przykrycie na wodzie: *Measure with light*, potem kliknij je na wodzie
+   z jego rodzajem.
+
+Dla basenu powyżej to sześć kliknięć w sumie, trzy za dnia i trzy nocą, oraz
+model rozpoznający każdy stan w obu oświetleniach. Sprawdź wynik w trybie
+*View* na oświetlonym obrazie i użyj *Probe* na tym, co zostaje pomarańczowe.
 
 ## Prace rozwojowe
 

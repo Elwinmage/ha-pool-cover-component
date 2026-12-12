@@ -91,7 +91,7 @@ def test_click_outside_learns_both_references(blank):
     assert result.water.pixels > 10 * result.cover.pixels
     assert "click again once it covers the pool" in result.message
     # The stored model keeps full precision; only the displayed samples are rounded.
-    assert result.as_dict()["samples"] == {"water": 1, "cover": 1}
+    assert result.as_dict()["samples"] == {"water": 1, "cover": 1, "types": {"other": 1}}
     assert result.suggested_tolerance > 0
 
 
@@ -103,7 +103,7 @@ def test_click_inside_learns_the_cover_on_the_water(calibrated):
     assert result.water is None
     assert result.cover.origin == "region pool"
     # The click adds to what was already taught rather than replacing it.
-    assert result.as_dict()["samples"] == {"water": 1, "cover": 2}
+    assert result.as_dict()["samples"] == {"water": 1, "cover": 2, "types": {"other": 2}}
 
 
 def test_click_inside_needs_a_water_reference_first(blank):

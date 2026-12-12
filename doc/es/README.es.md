@@ -131,12 +131,13 @@ Assistant y después **Configuración → Dispositivos y servicios → Añadir i
 Detection**, y elija la cámara que ve la piscina. La tarjeta la sirve la
 propia integración, así que no hay ningún recurso que añadir a mano.
 
-Cada cámara vigilada recibe seis entidades:
+Cada cámara vigilada recibe siete entidades:
 
 | entidad | qué es |
 |---|---|
 | `binary_sensor` *Cover deployed* | activo cuando la cubierta está sobre el agua, `unknown` mientras no se decide |
 | `sensor` *Cover score* | parte de la superficie de la piscina que coincide con el color de la cubierta |
+| `sensor` *Cover type* | qué cubierta está sobre el agua — `shutter`, `bubble`, `winter` u `other` — vacío mientras la piscina está abierta |
 | `sensor` *Detection reason* | por qué se decidió la última imagen, o por qué no |
 | `number` *Colour tolerance* | la distancia aceptada a un color de referencia |
 | `camera` *Analysed frame* | la imagen con la que trabajó el detector, iluminada por el foco de noche |
@@ -208,6 +209,120 @@ Guardar desde la tarjeta — una zona, un color, una tolerancia — se aplica en
 en lugar de recargar la integración. Una recarga reconstruiría el
 coordinador, tiraría la imagen con la que se está trabajando y volvería a encender el foco
 en el ciclo siguiente, una vez por cada clic guardado.
+
+## Tutorial: una piscina, dos cubiertas
+
+Una piscina que se cierra de dos maneras: una persiana de lamas blancas en su
+enrollador y, en temporada, una cubierta de burbujas azul sobre el agua. Las
+tres fotos son escenas inventadas de la misma piscina en sus tres estados:
+
+| agua libre | persiana cerrada | cubierta de burbujas |
+|---|---|---|
+| <img src="../images/tutorial/photo_open.webp" alt="La piscina abierta, persiana enrollada" width="280"> | <img src="../images/tutorial/photo_shutter.webp" alt="La piscina bajo la persiana blanca" width="280"> | <img src="../images/tutorial/photo_bubble.webp" alt="La piscina bajo la cubierta de burbujas azul" width="280"> |
+
+Cada captura de abajo es la tarjeta real, ejecutada sobre esas fotos con el
+detector real detrás: estados, puntuaciones y mensajes son los que calcula la
+integración. `tools/tutorial_shots.py` las vuelve a generar.
+
+### 1. Contornear el agua
+
+*Measure now* da a la tarjeta una imagen sobre la que hacer clic. En el modo
+*Pool area*, haga clic en las esquinas del agua — aquí seis puntos, lejos del
+borde — y luego *Close the area*.
+
+<p align="center"><img src="../images/tutorial/01_pool_area.webp" alt="Contorno del agua en modo Pool area" width="560"></p>
+
+### 2. Hacer clic en la persiana recogida
+
+En el modo *Reference colour*, elija **Slatted shutter** en *Cover clicked* y
+haga clic en la persiana enrollada, fuera de la zona. Un solo clic enseña dos
+colores: el de la persiana, de un disco alrededor del clic, y el del agua
+desnuda, de toda la zona. El color de la persiana queda marcado como
+provisional — enrollada no recibe la luz como extendida — pero la piscina ya se
+lee *Stored*.
+
+<p align="center"><img src="../images/tutorial/02_colour_stored.webp" alt="Clic en la persiana enrollada" width="560"></p>
+
+### 3. Hacer clic en la persiana sobre el agua
+
+Con la persiana cerrada, haga clic de nuevo, esta vez dentro de la zona,
+siempre como *Slatted shutter*. Esta es la referencia que cuenta: aprendida
+sobre toda la zona, iluminada como la verá el detector. La piscina se lee
+*Deployed — Slatted shutter*, 100 %.
+
+<p align="center"><img src="../images/tutorial/03_colour_shutter.webp" alt="Clic en la persiana cerrada sobre el agua" width="560"></p>
+
+### 4. Una cubierta nunca enseñada
+
+Se coloca la cubierta de burbujas. Su azul profundo no es ni el agua ni la
+persiana blanca: el 73 % de la zona no coincide con ninguna referencia, y la
+tarjeta responde *Unknown* en lugar de adivinar. En el modo *View*, los píxeles
+rechazados salen de un naranja apagado sobre el azul oscuro; *Detection reason*
+da las distancias.
+
+<p align="center"><img src="../images/tutorial/04_bubble_unknown.webp" alt="La cubierta de burbujas, aún no enseñada, se lee Unknown" width="560"></p>
+
+### 5. Enseñar la cubierta de burbujas
+
+De vuelta en *Reference colour*, elija **Bubble cover** y haga clic en ella
+sobre el agua. Se añade como segundo tipo de cubierta: *1 water, 2 slatted
+shutter, 1 bubble cover*. Un color demasiado cercano a las referencias de otro
+tipo como para distinguirse de ellas se rechaza, con el motivo, en lugar de
+guardarse.
+
+<p align="center"><img src="../images/tutorial/05_colour_bubble.webp" alt="La cubierta de burbujas aprendida como segundo tipo" width="560"></p>
+
+### 6. Comprobar los tres estados
+
+En el modo *View*, los píxeles de cubierta salen en magenta y los de agua en
+verde. Cada píxel de cubierta vota además por el tipo de su referencia más
+cercana, y la mayoría nombra la cubierta:
+
+| agua libre | persiana | cubierta de burbujas |
+|---|---|---|
+| <img src="../images/tutorial/06_view_open.webp" alt="Piscina abierta: Stored" width="280"> | <img src="../images/tutorial/06_view_shutter.webp" alt="Persiana: Deployed, Slatted shutter" width="280"> | <img src="../images/tutorial/06_view_bubble.webp" alt="Burbujas: Deployed, Bubble cover" width="280"> |
+| *Stored*, 20 % | *Deployed — Slatted shutter*, 100 % | *Deployed — Bubble cover*, 81 % |
+
+El tipo lo publican el `sensor` *Cover type* y el atributo `cover_type` del
+binary sensor, ambos vacíos mientras la piscina está abierta. La vista de la
+casa de [ElwinTech](https://elwinmage.github.io/elwintech/es/) lo lee para
+dibujar la cubierta correcta sobre la piscina.
+
+### 7. Sondear lo que parece dudoso
+
+Con la piscina abierta, la zona honda muestra manchas magenta. *Probe* dice por
+qué: esa agua oscura está a 0,048 de la referencia de la cubierta de burbujas y
+a 0,073 de la del agua. Con el 20 % de la zona la piscina se sigue leyendo
+*Stored* — el umbral bajo está en el 35 % — pero ese es el margen que hay que
+vigilar. Si se reduce, aleje el contorno de la zona honda, o vuelva a hacer
+clic en la cubierta recogida sobre una imagen de la piscina abierta tomada con
+esa luz: añade una referencia de agua.
+
+<p align="center"><img src="../images/tutorial/07_probe_deep_end.webp" alt="Sonda sobre el agua oscura de la zona honda" width="560"></p>
+
+### 8. Tomar también referencias de noche
+
+Todo lo anterior es de día. De noche, el foco de la cámara ilumina la piscina y
+los colores cambian con él: un foco rara vez es de un blanco neutro, el agua
+toma su tono, una persiana blanca toma el color de la lámpara, y una cubierta
+de burbujas bajo un foco no es la misma que al sol. Las distancias entre
+referencias también se desplazan. En una piscina con una sola cubierta, las
+referencias de día han aguantado de noche; con dos cubiertas que distinguir,
+nada lo garantiza.
+
+Así que enseñe cada estado una vez más de noche, con los mismos clics:
+
+1. piscina abierta, cubierta recogida: *Measure with light* — o simplemente abra
+   la tarjeta de noche, toma sola una imagen iluminada — y luego, en *Reference
+   colour*, haga clic en la cubierta recogida con su tipo. Con ella se aprende
+   una referencia de agua de noche;
+2. cada cubierta sobre el agua: *Measure with light*, y luego clic sobre ella en
+   el agua con su tipo.
+
+Para la piscina de arriba son seis clics en total, tres de día y tres de noche,
+y un modelo que reconoce cada estado con ambas luces. Compruebe el resultado en
+el modo *View* sobre una imagen iluminada y pase la *Probe* por lo que siga en
+naranja.
 
 ## Desarrollo
 

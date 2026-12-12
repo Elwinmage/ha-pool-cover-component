@@ -35,6 +35,21 @@ ROLE_WATER: Final = "water"
 ROLE_COVER_SAMPLE: Final = "cover_sample"
 ROLES: Final = (ROLE_WATER, ROLE_COVER_SAMPLE)
 
+# --- Cover types ------------------------------------------------------------
+
+# Every reference colour of the cover carries the kind of cover it was learned
+# on, so a pool closed in more than one way -- a slatted shutter, and a bubble
+# cover in season -- reports which one is on. A fixed list rather than free
+# names: other components (the house view) draw each kind differently and
+# need to know the names in advance. Models learned before cover types existed
+# load as "other".
+COVER_TYPE_SHUTTER: Final = "shutter"
+COVER_TYPE_BUBBLE: Final = "bubble"
+COVER_TYPE_WINTER: Final = "winter"
+COVER_TYPE_OTHER: Final = "other"
+COVER_TYPES: Final = (COVER_TYPE_SHUTTER, COVER_TYPE_BUBBLE, COVER_TYPE_WINTER, COVER_TYPE_OTHER)
+DEFAULT_COVER_TYPE: Final = COVER_TYPE_OTHER
+
 # --- Detector tunables ------------------------------------------------------
 
 # How far, in the (r, g) chromaticity plane, a pixel may sit from the nearest

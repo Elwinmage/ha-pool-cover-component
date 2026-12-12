@@ -53,6 +53,15 @@
       "score": {
         "name": "Cover score"
       },
+      "cover_type": {
+        "name": "Cover type",
+        "state": {
+          "shutter": "Slatted shutter",
+          "bubble": "Bubble cover",
+          "winter": "Winter cover",
+          "other": "Other cover"
+        }
+      },
       "reason": {
         "name": "Detection reason"
       }
