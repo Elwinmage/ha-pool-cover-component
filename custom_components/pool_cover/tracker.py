@@ -3,7 +3,8 @@
 A single frame is never authoritative: a bird, a wave or a passing cloud can
 push one measurement across the line.  The tracker turns the stream of raw
 detections into a stable state using a two threshold hysteresis plus a
-confirmation count.
+confirmation count. The count only applies to leaving a known state: from
+"unknown" the first decisive frame is taken at once.
 
 Since the cover is the only thing voting now -- the roller is on wheels and
 cannot be trusted as a counter-check -- the dead band between the two
@@ -71,6 +72,16 @@ class CoverStateTracker:
             return self._undecidable()
 
         self._undecided = 0
+        if self.state is None:
+            # The confirmations guard a known state against a stray frame; with
+            # nothing known yet there is nothing to guard. Waiting for a second
+            # frame here left the entities "unknown" for a whole cycle -- half
+            # an hour at night -- after every restart, reload or calibration.
+            self.state = candidate
+            self._pending = None
+            self._streak = 0
+            return self.state
+
         if candidate == self.state:
             self._pending = None
             self._streak = 0

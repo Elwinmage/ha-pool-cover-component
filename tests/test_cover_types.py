@@ -203,6 +203,7 @@ def covered(kind: str | None) -> Detection:
 def test_tracker_follows_the_kind_of_cover():
     """The kind is kept while the pool stays covered, and dropped once open."""
     tracker = CoverStateTracker(confirmations=2)
+    tracker.update(Detection(0.0, False, "ok"))
     tracker.update(covered("bubble"))
     assert tracker.cover_type is None  # not confirmed yet
     tracker.update(covered("bubble"))

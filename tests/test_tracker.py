@@ -30,11 +30,27 @@ def deploy(tracker: CoverStateTracker) -> None:
     tracker.update(ok(0.9))
 
 
+def test_first_frame_leaves_unknown_at_once(tracker):
+    """With nothing known yet, one decisive frame is enough."""
+    assert tracker.update(ok(0.05)) is False
+    assert tracker.as_dict()["pending"] is None
+
+
 def test_switch_needs_confirmations(tracker):
-    """One high frame is not enough to flip the state."""
-    assert tracker.update(ok(0.9)) is None
+    """One high frame is not enough to flip a known state."""
+    tracker.update(ok(0.05))
+    assert tracker.update(ok(0.9)) is False
     assert tracker.update(ok(0.9)) is True
     assert tracker.last_score == 0.9
+
+
+def test_unknown_again_takes_the_next_frame(tracker):
+    """Once aged out to unknown, the next decisive frame is adopted at once."""
+    deploy(tracker)
+    for _ in range(3):
+        tracker.update(bad())
+    assert tracker.state is None
+    assert tracker.update(ok(0.05)) is False
 
 
 def test_dead_band_holds_then_gives_up(tracker):
@@ -48,9 +64,10 @@ def test_dead_band_holds_then_gives_up(tracker):
 
 def test_streak_resets_on_contradiction(tracker):
     """Alternating measurements never reach the confirmation count."""
-    tracker.update(ok(0.9))
+    deploy(tracker)
     tracker.update(ok(0.1))
-    assert tracker.update(ok(0.9)) is None
+    tracker.update(ok(0.9))
+    assert tracker.update(ok(0.1)) is True
 
 
 def test_confirmed_state_is_not_reconfirmed(tracker):

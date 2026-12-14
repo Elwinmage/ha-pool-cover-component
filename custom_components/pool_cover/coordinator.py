@@ -82,7 +82,7 @@ class PoolCoverCoordinator(DataUpdateCoordinator[CoverStatus]):
         self.tracker = CoverStateTracker()
         self.last_frame: bytes | None = None
         self._capture_lock = asyncio.Lock()
-        self._skip_reload = False
+        self._skip_reloads = 0
         super().__init__(
             hass,
             _LOGGER,
@@ -274,8 +274,10 @@ class PoolCoverCoordinator(DataUpdateCoordinator[CoverStatus]):
     @callback
     def consume_skip_reload(self) -> bool:
         """Return whether the pending options change was applied in place."""
-        skip, self._skip_reload = self._skip_reload, False
-        return skip
+        if self._skip_reloads <= 0:
+            return False
+        self._skip_reloads -= 1
+        return True
 
     async def async_store(self, **options: Any) -> None:
         """Persist options coming from the card and apply them in place.
@@ -284,11 +286,18 @@ class PoolCoverCoordinator(DataUpdateCoordinator[CoverStatus]):
         the frame the card is working on and, after dark, fires the spotlight
         again on the next cycle -- once per saved click. So the change is
         applied here and the reload listener is told to stand down.
+
+        The stand-down is counted before the update, because Home Assistant
+        starts the listener eagerly, inside ``async_update_entry``. A save
+        that changes nothing fires no listener, so its stand-down is taken
+        back: left pending, it would swallow the next genuine options change
+        made from the options flow.
         """
-        self._skip_reload = True
-        self.hass.config_entries.async_update_entry(
+        self._skip_reloads += 1
+        if not self.hass.config_entries.async_update_entry(
             self.entry, options={**self.entry.options, **options}
-        )
+        ):
+            self._skip_reloads -= 1
         self.apply_options()
         self.tracker.reset()
         await self.async_reanalyse()

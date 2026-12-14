@@ -254,6 +254,34 @@ async def test_card_changes_keep_the_coordinator_alive(hass, entry, snapshot):
     assert coordinator.tracker.score_high == 0.75
 
 
+async def test_successive_saves_keep_the_coordinator_alive(hass, entry, snapshot):
+    """Every save from the card stands its own reload down."""
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    coordinator = entry.runtime_data
+
+    await coordinator.async_store(**{CONF_TOLERANCE: 0.08})
+    await coordinator.async_store(**{CONF_TOLERANCE: 0.09})
+    await hass.async_block_till_done()
+
+    assert entry.runtime_data is coordinator
+    assert entry.options[CONF_TOLERANCE] == 0.09
+    assert coordinator.consume_skip_reload() is False
+
+
+async def test_a_save_that_changes_nothing_leaves_no_stand_down(hass, entry, snapshot):
+    """An unchanged save must not swallow the next real options change."""
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    coordinator = entry.runtime_data
+
+    await coordinator.async_store(**{CONF_TOLERANCE: 0.08})
+    await hass.async_block_till_done()
+    await coordinator.async_store(**{CONF_TOLERANCE: 0.08})
+    await hass.async_block_till_done()
+    assert coordinator.consume_skip_reload() is False
+
+
 async def test_a_new_colour_changes_the_answer_at_once(hass, entry, snapshot):
     """Calibrating must not wait for the next camera cycle to show its effect."""
     snapshot.return_value.content = frame_bytes(COVER)
