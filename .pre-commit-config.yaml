@@ -33,6 +33,9 @@ repos:
           - pytest
           - pytest-cov
           - pytest-homeassistant-custom-component
+          # habluetooth 10 dropped util.recover_adapter, still patched by the
+          # pytest-homeassistant-custom-component plugin: drop once it follows
+          - "habluetooth<10"
           - numpy
           - Pillow
           - PyTurboJPEG
