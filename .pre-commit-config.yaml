@@ -35,7 +35,9 @@ repos:
           - pytest-homeassistant-custom-component
           # habluetooth 10 dropped util.recover_adapter, still patched by the
           # pytest-homeassistant-custom-component plugin: drop once it follows
-          - "habluetooth<10"
+          # Python 3.13 already resolves to an older one, and must not be constrained:
+          # its last Home Assistant pins a cryptography that habluetooth 9 refuses
+          - 'habluetooth<10; python_version >= "3.14"'
           - numpy
           - Pillow
           - PyTurboJPEG
