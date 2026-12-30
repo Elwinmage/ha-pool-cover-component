@@ -12,3 +12,7 @@ updates:
       interval: weekly
     commit-message:
       prefix: "chore"
+    ignore:
+      # Capped on purpose in requirements-test.txt, see the comment there:
+      # remove together with the cap.
+      - dependency-name: habluetooth
