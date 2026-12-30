@@ -5,7 +5,7 @@ pytest-homeassistant-custom-component
 # pytest-homeassistant-custom-component plugin: drop once it follows
 # Python 3.13 already resolves to an older one, and must not be constrained:
 # its last Home Assistant pins a cryptography that habluetooth 9 refuses
-habluetooth<10; python_version >= "3.14"
+habluetooth<11; python_version >= "3.14"
 # Pulled in by the Home Assistant components this integration depends on.
 PyTurboJPEG
 home-assistant-frontend
